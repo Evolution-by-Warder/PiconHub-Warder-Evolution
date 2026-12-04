@@ -128,15 +128,55 @@ def compatible_envelope(document):
     return result
 
 
+def production_projection(document, baseline):
+    """Prepare an additive release on the old URL; do not write to that URL."""
+    envelope = compatible_envelope(document)
+    key = "selector_catalog"
+    def legacy(view):
+        return {k:v for k,v in view.items() if k not in (key, "generated_from")}
+    if legacy(envelope) != legacy(baseline):
+        raise ValueError("legacy delivery differs from the pinned live catalogue")
+    provenance = envelope["generated_from"]
+    if (provenance.get("repository") != "Evolution-by-Warder/PiconHub-Warder-Evolution"
+            or not re.fullmatch(r"[a-f0-9]{40}", str(provenance.get("ref", "")))):
+        raise ValueError("production requires the full Manager source commit")
+    rows = envelope[key]["selectors"]
+    if any(re.search(r"(?:^|[_-])(?:ACCEPT|TEST|FIXTURE)(?:$|[_-])", row["id"])
+           or re.search(r"\baccept(?:ance)?\b|\bfixture\b", row["label"], re.I)
+           for row in rows):
+        raise ValueError("acceptance or fixture selectors are not production data")
+    if key in baseline:
+        old = baseline[key]
+        if old.get("schema") != 2:
+            raise ValueError("live extension is not the compatible envelope")
+        by_id = {row["id"]: row for row in rows}
+        if any(by_id.get(row["id"], {}).get("position") != row["position"]
+               or by_id[row["id"]]["kind"] != row["kind"] for row in old["selectors"]):
+            raise ValueError("published selector deleted or rebound")
+    return envelope
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("manifest","plan","packages","output"):
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--compatible-envelope", action="store_true",
                         help="keep dynamic packages inside the extension for older receivers")
+    parser.add_argument("--production-baseline", type=Path,
+                        help="read-only exact live manifest used to guard an additive rollout")
+    parser.add_argument("--baseline-sha256")
     a=parser.parse_args()
+    if bool(a.production_baseline) != bool(a.baseline_sha256):
+        parser.error("production baseline and SHA-256 must be supplied together")
+    if a.production_baseline and not a.compatible_envelope:
+        parser.error("production requires the legacy-compatible envelope")
     result=extend(json.loads(a.manifest.read_bytes()),json.loads(a.plan.read_bytes()),a.packages)
-    if a.compatible_envelope:
+    if a.production_baseline:
+        raw = a.production_baseline.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != a.baseline_sha256:
+            raise ValueError("live baseline SHA-256 mismatch")
+        result = production_projection(result, json.loads(raw))
+    elif a.compatible_envelope:
         result = compatible_envelope(result)
     encoded = (json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))+"\n").encode()
     if len(encoded)>4*1024*1024:
