@@ -96,7 +96,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python3 -m unittest discover -s plugin/tests -p 'test_*source_watch.py'
-          python3 plugin/tests/test_sat_package_index.py
+          python3 -m unittest discover -s plugin/tests -p 'test_sat_package_index.py'
       - name: Run existing live source adapters read-only
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +118,10 @@ jobs:
                   fields["index_dates"] = (row.get("snapshot") or {}).get("index_dates", {})
                   notice = json.dumps(fields, ensure_ascii=True)[:3500].replace("%", "%25")
                   print("::notice::WARDER_SOURCE " + notice)
+                  if row["id"] == "gioppygio-sat-snp":
+                      for name in (row.get("snapshot") or {}).get("archive_names", []):
+                          print("    GioppyGio SNP 220x132: " + json.dumps(name, ensure_ascii=True), file=out)
+                          print("WARDER_GIOPPYGIO_SNP " + json.dumps(name, ensure_ascii=True))
                   print(line)
                   print('    ' + line, file=out)
           PYWATCH
