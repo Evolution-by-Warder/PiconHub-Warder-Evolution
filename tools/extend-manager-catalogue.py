@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
 import zipfile
 
 
@@ -133,7 +134,7 @@ def production_projection(document, baseline):
     envelope = compatible_envelope(document)
     key = "selector_catalog"
     def legacy(view):
-        return {k:v for k,v in view.items() if k not in (key, "generated_from")}
+        return {k:v for k,v in view.items() if k not in (key, "generated_from", "release_assets")}
     if legacy(envelope) != legacy(baseline):
         raise ValueError("legacy delivery differs from the pinned live catalogue")
     provenance = envelope["generated_from"]
@@ -156,6 +157,134 @@ def production_projection(document, baseline):
     return envelope
 
 
+def release_asset_plan(envelope, baseline, package_dir):
+    """Plan new immutable assets only. Never emit receiver-facing URLs here."""
+    extension = "selector_catalog"
+    old = {}
+    prior = baseline.get("release_assets", {}).get("packages", [])
+    raw = baseline["packages"] + baseline.get(extension, {}).get("packages", [])
+    keys = {_key(p):p for p in raw + prior}
+    reuse = {(p["bytes"], p["sha256"]) for p in prior}
+    raw_content = {(p["bytes"], p["sha256"]) for p in raw}
+    for p in raw + prior:
+        old.setdefault(p["filename"], set()).add((p["bytes"], p["sha256"]))
+    provenance = envelope["generated_from"]
+    ref = provenance["ref"]  # validated by production_projection
+    repo = provenance["repository"]
+    jobs, filenames = {}, {}
+    bindings = []
+    for package in envelope[extension]["packages"]:
+        name = package["filename"]
+        content = (package["bytes"], package["sha256"])
+        if name in old and content not in old[name]:
+            raise ValueError("published ZIP name cannot change content: " + name)
+        previous = keys.get(_key(package))
+        if previous is not None:
+            if dict(previous, url=None, parts=None) != dict(package, url=None, parts=None):
+                raise ValueError("published package cannot change: " + name)
+            continue
+        if content in raw_content:
+            raise ValueError("reuse the existing RAW ZIP instead of duplicating it: " + name)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*[.]zip", name):
+            raise ValueError("invalid Release ZIP name")
+        digest, size = package["sha256"], package["bytes"]
+        source = package_dir / name
+        if (not re.fullmatch(r"[0-9a-f]{64}", digest) or type(size) is not int
+                or not 0 < size <= 20 * 1024 * 1024 or source.is_symlink() or not source.is_file()
+                or source.stat().st_size != size):
+            raise ValueError("unverified Release ZIP: " + name)
+        with source.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError("changed Release ZIP: " + name)
+        if filenames.setdefault(name, digest) != digest:
+            raise ValueError("ambiguous Release ZIP: " + name)
+        bindings.append(package)
+        if content not in reuse:
+            jobs.setdefault(digest, dict(filename=digest + ".zip", source=name,
+                                         bytes=size, sha256=digest))
+    # No release is necessary for an empty list. This is a staging plan,
+    # not a catalogue and not a production input for existing clients.
+    return dict(repository=repo, source_commit=ref, release_tag="picon-data-"+ref,
+                assets=[jobs[digest] for digest in sorted(jobs)], packages=bindings)
+
+
+def _key(package):
+    return tuple(package[k] for k in ("selector_id", "family", "resolution"))
+
+
+def verified_release_urls(plan, read_json=None, verify_download=None):
+    """Fail closed until the existing manager's Release is public and immutable."""
+    root = "repos/Evolution-by-Warder/PiconHub-Warder-Evolution"
+    prefix = "https://github.com/" + root.removeprefix("repos/") + "/releases/download/"
+    if not plan["assets"]:
+        return {}
+    if read_json is None:
+        read_json = lambda path: json.loads(subprocess.check_output(["gh", "api", path]))
+    if verify_download is None:
+        def verify_download(asset_id, expected_size, expected_digest):
+            cmd = ["gh", "api", f"{root}/releases/assets/{asset_id}", "-H", "Accept: application/octet-stream"]
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+                digest, count = hashlib.sha256(), 0
+                for chunk in iter(lambda: proc.stdout.read(128 * 1024), b""):
+                    count += len(chunk)
+                    if count > expected_size:
+                        proc.kill()
+                        raise ValueError("Release asset exceeds expected size")
+                    digest.update(chunk)
+                if proc.wait() or (count, digest.hexdigest()) != (expected_size, expected_digest):
+                    raise ValueError("downloaded Release asset integrity mismatch")
+    tag = plan["release_tag"]
+    release = read_json(root + "/releases/tags/" + tag)
+    if release.get("immutable") is not True or release.get("draft") is not False or release.get("tag_name") != tag:
+        raise ValueError("picon data Release is not public and immutable")
+    ref = read_json(root + "/git/ref/tags/" + tag)["object"]
+    # Accommodate lightweight and explicitly resolved annotated tags.
+    if ref["type"] == "tag":
+        ref = read_json(root + "/git/tags/" + ref["sha"])["object"]
+    if (ref.get("type"), ref.get("sha")) != ("commit", plan["source_commit"]):
+        raise ValueError("picon data Release has another source commit")
+    by_name = {}
+    for asset in release["assets"]:
+        if asset["name"] in by_name:
+            raise ValueError("ambiguous Release asset")
+        by_name[asset["name"]] = asset
+    result = {}
+    for job in plan["assets"]:
+        asset = by_name.get(job["filename"], {})
+        url = prefix + tag + "/" + job["filename"]
+        if (asset.get("size"), asset.get("digest"), asset.get("browser_download_url"), asset.get("state")) != (
+                job["bytes"], "sha256:" + job["sha256"], url, "uploaded"):
+            raise ValueError("Release asset metadata mismatch")
+        if type(asset.get("id")) is not int or asset["id"] <= 0:
+            raise ValueError("invalid Release asset identity")
+        verify_download(asset["id"], job["bytes"], job["sha256"])
+        result[job["sha256"]] = url
+    return result
+
+
+def release_projection(envelope, baseline, plan, urls):
+    """Keep the original catalogue shape for clients without Release support."""
+    result = dict(baseline)
+    old = baseline.get("release_assets", {"schema": 1, "selectors": [], "packages": []})
+    if old["schema"] != 1:
+        raise ValueError("unsupported prior Release extension")
+    selectors = {r["id"]: r for r in old["selectors"]}
+    candidate = {r["id"]: r for r in envelope["selector_catalog"]["selectors"]}
+    packages = list(old["packages"])
+    known = {(p["bytes"], p["sha256"]): p["url"] for p in packages}
+    for package in plan["packages"]:
+        name = package["selector_id"]
+        row = candidate[name]
+        if selectors.setdefault(name, row) != row:
+            raise ValueError("published Release selector cannot change")
+        content = (package["bytes"], package["sha256"])
+        url = known.get(content) or urls[package["sha256"]]
+        packages.append(dict({k:v for k,v in package.items() if k != "parts"}, url=url))
+    if packages:
+        result["release_assets"] = dict(schema=1, selectors=list(selectors.values()), packages=packages)
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("manifest","plan","packages","output"):
@@ -165,17 +294,34 @@ def main():
     parser.add_argument("--production-baseline", type=Path,
                         help="read-only exact live manifest used to guard an additive rollout")
     parser.add_argument("--baseline-sha256")
+    parser.add_argument("--release-assets-plan-only", action="store_true",
+                        help="emit verified upload jobs instead of a client catalogue")
+    parser.add_argument("--verified-release-catalogue", action="store_true",
+                        help="read and verify the immutable Release before projecting URLs")
     a=parser.parse_args()
     if bool(a.production_baseline) != bool(a.baseline_sha256):
         parser.error("production baseline and SHA-256 must be supplied together")
     if a.production_baseline and not a.compatible_envelope:
         parser.error("production requires the legacy-compatible envelope")
+    if a.release_assets_plan_only and a.verified_release_catalogue:
+        parser.error("choose either staging or verified projection")
+    if (a.release_assets_plan_only or a.verified_release_catalogue) and not a.production_baseline:
+        parser.error("Release staging requires a pinned production baseline")
     result=extend(json.loads(a.manifest.read_bytes()),json.loads(a.plan.read_bytes()),a.packages)
     if a.production_baseline:
         raw = a.production_baseline.read_bytes()
         if hashlib.sha256(raw).hexdigest() != a.baseline_sha256:
             raise ValueError("live baseline SHA-256 mismatch")
-        result = production_projection(result, json.loads(raw))
+        baseline = json.loads(raw)
+        result = production_projection(result, baseline)
+        if a.release_assets_plan_only or a.verified_release_catalogue:
+            plan = release_asset_plan(result, baseline, a.packages)
+            result = (plan if a.release_assets_plan_only else
+                      release_projection(result, baseline, plan, verified_release_urls(plan)))
+        else:
+            old_dynamic = baseline.get("selector_catalog", {}).get("packages", [])
+            if "release_assets" in baseline or result["selector_catalog"]["packages"] != old_dynamic:
+                raise ValueError("use verified Release projection for new production picon data")
     elif a.compatible_envelope:
         result = compatible_envelope(result)
     encoded = (json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))+"\n").encode()
