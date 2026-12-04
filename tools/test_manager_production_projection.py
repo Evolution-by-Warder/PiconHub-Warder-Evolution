@@ -69,16 +69,21 @@ class ReleaseProjection(unittest.TestCase):
                             selector_catalog=dict(selectors=rows, packages=packages))
             plan = exporter.release_asset_plan(envelope, base, folder)
             self.assertEqual(len(plan["assets"]), 1)
+            self.assertEqual(plan["make_latest"], "false")
             release = dict(immutable=False, draft=False, tag_name=tag, assets=[
                 dict(name=digest+".zip", id=17, state="uploaded", size=len(data),
                      digest="sha256:"+digest, browser_download_url=expected_url)])
             def api(path):
+                if path.endswith("/releases/latest"):
+                    return {"tag_name": "v0.1.62"}
                 return release if "/releases/" in path else {"object": {"type":"commit", "sha":ref}}
             verified = []
             with self.assertRaisesRegex(ValueError, "not public and immutable"):
                 exporter.verified_release_urls(plan,api,lambda *a: verified.append(a))
             self.assertEqual(verified, [])
             release["immutable"] = True
+            with self.assertRaisesRegex(ValueError, "Latest"):
+                exporter.verified_release_urls(plan,lambda _:{"tag_name":tag},lambda *a: verified.append(a))
             urls = exporter.verified_release_urls(plan,api,lambda *a: verified.append(a))
             self.assertEqual(verified, [(17,len(data),digest)])
             output = exporter.release_projection(envelope,base,plan,urls)
