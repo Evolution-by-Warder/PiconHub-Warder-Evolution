@@ -87,7 +87,8 @@ def parse_rss(payload: bytes) -> list[dict[str, str]]:
 def scan_source(source: dict, baseline: dict, read_feed=fetch_rss) -> dict:
     if source.get("url") != RSS_URL or baseline.get("url") != RSS_URL:
         raise ValueError("Untrusted LinuxSat RSS URL")
-    items = parse_rss(read_feed())
+    payload = read_feed()
+    items = parse_rss(payload)
     snapshot = {"threads": items}
     current = hashlib.sha256(json.dumps(
         snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -122,6 +123,7 @@ def scan_source(source: dict, baseline: dict, read_feed=fetch_rss) -> dict:
         "previous_sha": old, "current_sha": current, "status": status,
         "changed_path_count": len(changes), "rss_items_seen": len(items),
         "candidates": changes[:100], "candidate_list_truncated": len(changes) > 100,
-        "snapshot": snapshot, "public_metadata_only": True, "no_attachment_download": True,
+        "snapshot": snapshot,
+        "payload_sha256": hashlib.sha256(payload).hexdigest(), "public_metadata_only": True, "no_attachment_download": True,
         "identity_note": "Forum update is not proof of a new SAT logo or service reference.",
     }
