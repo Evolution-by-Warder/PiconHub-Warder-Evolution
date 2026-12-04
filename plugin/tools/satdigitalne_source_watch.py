@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Read-only catalogue comparison for 005jon / SatDigitalne SAT picons.
 
-Fetches one small HTML index and HEAD metadata of at most two transparent
-reference archives per SAT collection. Never downloads binary archives, IPKs,
-plugins, or blindly promotes someone else's artwork to Warder production.
+Checks the HTML index and transparent SRP archive validators. When validators
+are missing, hashes a bounded full HTTPS response without storing the archive.
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
+import zlib
 from html.parser import HTMLParser
 import json
 import re
@@ -18,13 +19,15 @@ import urllib.request
 CATALOG_URL = "https://feed.satdigitalne.cz/picon/"
 MAX_HTML = 1024 * 1024
 MAX_HEAD = 32
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_CYCLE_BYTES = 512 * 1024 * 1024
 ALLOWED_HOST = "feed.satdigitalne.cz"
 FILENAME_RE = re.compile(r"^srp\.[A-Za-z0-9._-]{10,190}\.tar\.xz$")
 REQUIRED_GEOMETRIES = (
     "220x132-220x132.light.on.transparent",
     "400x240-400x240.light.on.transparent",
 )
-USER_AGENT = "Warder-SAT-Source-Watch/1.0 (read-only metadata)"
+USER_AGENT = "Warder-SAT-Source-Watch/1.0 (read-only)"
 
 
 class Links(HTMLParser):
@@ -67,7 +70,8 @@ def requested_archives(names: list[str]) -> dict[str, str]:
             if not name.startswith(prefix):
                 continue
             bundle = name[len(prefix):].rsplit(".005jon.tar.xz", 1)[0]
-            if not bundle or ".005jon.tar.xz" not in name:
+            if (not bundle or ".005jon.tar.xz" not in name
+                    or re.match(r"^(?:dvb[-_]?t|dtt|iptv|archiv)", bundle, re.I)):
                 continue
             selected[bundle + "/" + geometry] = name
     if len(selected) < 8 or len(selected) > MAX_HEAD:
@@ -119,9 +123,48 @@ def fetch_archive_head(name: str) -> dict[str, str]:
     return meta
 
 
+def archive_digest(name, expected_length, budget):
+    if not FILENAME_RE.fullmatch(name):
+        raise ValueError("Unsafe external archive filename")
+    limit = min(MAX_ARCHIVE_BYTES, budget)
+    if limit < 32 or (expected_length and int(expected_length) > limit):
+        raise ValueError("Archive exceeds transfer budget")
+    request = urllib.request.Request(CATALOG_URL + urllib.parse.quote(name),
+                                     headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+    with open_safe(request) as response:
+        length = response.headers.get("Content-Length", "")
+        if (response.status != 200 or response.headers.get("Content-Range")
+                or response.headers.get("Content-Encoding", "identity") != "identity"
+                or (length and (not length.isdecimal() or not 32 <= int(length) <= limit))
+                or (expected_length and length and int(expected_length) != int(length))):
+            raise ValueError("Incomplete or oversized archive response")
+        size = int(length or expected_length) if length or expected_length else None
+        digest = hashlib.sha256()
+        received = 0
+        ending = b""
+        flags = None
+        ceiling = size if size is not None else limit
+        while received <= ceiling:
+            block = response.read(min(131072, ceiling + 1 - received))
+            if not block:
+                break
+            if not received:
+                if not block.startswith(b"\xfd7zXZ\x00") or len(block) < 12:
+                    raise ValueError("Expected an XZ archive")
+                flags = block[6:8]
+            digest.update(block)
+            received += len(block)
+            ending = (ending + block)[-12:]
+        if (received > limit or (size is not None and received != size)
+                or len(ending) != 12 or ending[-2:] != b"YZ" or ending[8:10] != flags
+                or int.from_bytes(ending[:4], "little") != zlib.crc32(ending[4:10])):
+            raise ValueError("Incomplete XZ archive")
+    return digest.hexdigest(), received
+
+
 def scan_source(source: dict, baseline: dict,
                 read_catalogue=fetch_catalogue,
-                read_head=fetch_archive_head) -> dict:
+                read_head=fetch_archive_head, read_digest=archive_digest) -> dict:
     if source["url"] != CATALOG_URL or baseline["url"] != CATALOG_URL:
         raise ValueError("Unexpected SAT feed URL")
     document = read_catalogue()
@@ -138,6 +181,22 @@ def scan_source(source: dict, baseline: dict,
         metadata[key] = {"filename": filename, **head}
     unavailable = [key for key, item in metadata.items()
                    if not item.get("etag") and not item.get("last_modified")]
+    missing_head = len(unavailable)
+    consumed = 0
+    digest_errors = {}
+    for key in unavailable:
+        item = metadata[key]
+        try:
+            checksum, size = read_digest(item["filename"], item.get("content_length"), MAX_CYCLE_BYTES - consumed)
+        except (http.client.HTTPException, OSError, ValueError) as error:
+            digest_errors[key] = str(error)[:160]
+            # A failed transfer can consume an unknown number of bytes.
+            # Stop the fallback for this cycle to keep the total bounded.
+            break
+        item["content_sha256"] = checksum
+        item["content_length"] = str(size)
+        consumed += size
+    unavailable = [key for key in unavailable if "content_sha256" not in metadata[key]]
     # Pair dates only with a unique, local filename occurrence in an index row.
     visible_dates = {}
     pattern = r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?!\d)"
@@ -163,7 +222,7 @@ def scan_source(source: dict, baseline: dict,
     if unavailable:
         status = "METADATA_INCOMPLETE_REVIEW_NO_ADVANCE"
         candidates = [{"bundle": key, "filename": metadata[key]["filename"],
-                       "reason": "No HEAD validator; HTML dates do not prove archive byte identity"}
+                       "reason": digest_errors.get(key, "No verified archive digest")}
                       for key in unavailable]
     elif previous == current and old_snapshot == snapshot:
         status = "UNCHANGED_SKIP"
@@ -195,6 +254,8 @@ def scan_source(source: dict, baseline: dict,
         "candidates": candidates[:100], "candidate_list_truncated": len(candidates) > 100,
         "snapshot": snapshot,
         "html_sha256": hashlib.sha256(document).hexdigest(),
-        "missing_head_validators": len(unavailable),
-        "no_binary_download": True,
+        "missing_head_validators": missing_head,
+        "archive_digests_verified": missing_head - len(unavailable),
+        "archive_bytes_verified": consumed,
+        "no_binary_download": missing_head == 0,
     }

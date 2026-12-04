@@ -11,7 +11,11 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    uses: ./.github/workflows/sat-change-scope.yml
   core:
+    needs: scope
+    if: needs.scope.outputs.data_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

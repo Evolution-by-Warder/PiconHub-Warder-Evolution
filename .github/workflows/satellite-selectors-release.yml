@@ -17,8 +17,11 @@ concurrency:
   group: piconhub-satellite-selector-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  scope:
+    uses: ./.github/workflows/sat-change-scope.yml
   build:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.data_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -87,7 +90,13 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             plugin/tools
+            plugin/tests
             reports/sat-manager
+      - name: Check SAT source adapters
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m unittest discover -s plugin/tests -p 'test_*source_watch.py'
+          python3 plugin/tests/test_sat_package_index.py
       - name: Run existing live source adapters read-only
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,7 +113,8 @@ jobs:
                   line = ' '.join(str(row.get(k, '')) for k in ('id', 'status', 'current_sha', 'error'))
                   fields = {k: row[k] for k in ("id", "status", "current_sha", "error",
                             "rss_items_seen", "payload_sha256", "html_sha256",
-                            "missing_head_validators", "archive_names_seen") if k in row}
+                            "missing_head_validators", "archive_names_seen",
+                            "archive_digests_verified", "archive_bytes_verified") if k in row}
                   fields["index_dates"] = (row.get("snapshot") or {}).get("index_dates", {})
                   notice = json.dumps(fields, ensure_ascii=True)[:3500].replace("%", "%25")
                   print("::notice::WARDER_SOURCE " + notice)
