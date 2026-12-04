@@ -1,10 +1,16 @@
-name: PiconHub 0.1.46 satellite selector release
+name: Picon data and client compatibility
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/satellite-selectors-release.yml, docs/SATELLITE-SELECTORS-RELEASE.json, tools/test_satellite_backgrounds.py]
   pull_request:
-    paths: [.github/workflows/satellite-selectors-release.yml, docs/SATELLITE-SELECTORS-RELEASE.json, plugin/src/**, plugin/tests/**, plugin/tools/**, plugin/update/**]
+    paths:
+      - '.github/workflows/satellite-selectors-release.yml'
+      - 'reports/sat-manager/**'
+      - 'plugin/tools/*source_watch.py'
+      - 'plugin/tests/test_*source_watch.py'
+      - 'plugin/tests/test_sat_package_index.py'
+      - 'plugin/src/**'
+      - 'plugin/update/**'
+      - 'tools/test_satellite_backgrounds.py'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -17,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /plugin/src/
@@ -25,6 +32,7 @@ jobs:
             /plugin/update/
             /plugin/project.json
             /plugin/production.json
+            /reports/sat-manager/
             /plugin/artwork/templates/picons/
             /picons/DAB/
             /tools/
@@ -67,50 +75,38 @@ jobs:
           PYINDEX
           git -C .skin-source sparse-checkout add --stdin < /tmp/italian-sparse-paths
           python .skin-source/tools/test_dtt_italia_clients.py --hub "$PWD" --channels ".skin-source/$CHANNELS" --report reports/piconhub-0.1.46-20261126/clients.json
-      - name: Build identical complete IPKs twice
-        run: |
-          python plugin/tools/build_ipk.py --output plugin/build --revision "$GITHUB_SHA"
-          cp plugin/build/enigma2-plugin-extensions-piconhub_0.1.46_all.ipk /tmp/first.ipk
-          python plugin/tools/build_ipk.py --output plugin/build --revision "$GITHUB_SHA"
-          cmp /tmp/first.ipk plugin/build/enigma2-plugin-extensions-piconhub_0.1.46_all.ipk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: piconhub-0.1.46-verified
-          path: |
-            plugin/build/*.ipk
-            plugin/build/*.sha256
-            reports/piconhub-0.1.46-20261126/*.json
-  publish:
-    if: github.ref == 'refs/heads/main'
-    needs: build
+      - name: Validate the existing source watcher configuration
+        run: python plugin/tools/sat_source_watch.py --validate-only
+  live-sources:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: write
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout-cone-mode: false
+          persist-credentials: false
           sparse-checkout: |
-            /plugin/
-            /tools/publish-selector-release.py
-            /docs/SATELLITE-SELECTORS-RELEASE.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.9'
-      - uses: actions/download-artifact@v4
-        with:
-          name: piconhub-0.1.46-verified
-          path: .release-artifacts
-      - name: Place tested IPK at the configured path
-        run: |
-          mkdir -p plugin/build
-          find .release-artifacts -name 'enigma2-plugin-extensions-piconhub_0.1.46_all.ipk' -exec cp '{}' plugin/build/ \;
-      - name: Publish verified IPK and activate both stable feeds
+            plugin/tools
+            reports/sat-manager
+      - name: Run existing live source adapters read-only
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/publish-selector-release.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: piconhub-0.1.46-production
-          path: reports/piconhub-0.1.46-20261126/production.json
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          python3 plugin/tools/sat_source_watch.py --output /tmp/warder-sat-source-watch.json || rc=$?
+          if [ -f /tmp/warder-sat-source-watch.json ]; then
+            python3 - <<'PYWATCH'
+          import json, os
+          from pathlib import Path
+          report = json.loads(Path('/tmp/warder-sat-source-watch.json').read_text())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+              for row in report['sources']:
+                  line = ' '.join(str(row.get(k, '')) for k in ('id', 'status', 'current_sha', 'error'))
+                  print(line)
+                  print('    ' + line, file=out)
+          PYWATCH
+          fi
+          if [ "$rc" = 2 ]; then
+            echo "::warning::Source cycle incomplete. No checkpoint may be advanced."
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
