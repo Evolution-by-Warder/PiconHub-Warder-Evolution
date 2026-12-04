@@ -9,7 +9,11 @@ on:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/sat-change-scope.yml
   native:
+    needs: scope
+    if: needs.scope.outputs.data_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -40,6 +44,8 @@ jobs:
           name: piconhub-OpenPLi-${{ matrix.upstream_ref }}
           path: /tmp/openpli-*.json
   regression:
+    needs: scope
+    if: needs.scope.outputs.data_only != 'true'
     # Python 3.9 is unavailable on Ubuntu 26.04; pin this matrix to 24.04.
     runs-on: ubuntu-24.04
     strategy:

@@ -1,0 +1,42 @@
+name: Classify SAT manager pull request
+on:
+  workflow_call:
+    outputs:
+      data_only:
+        value: ${{ jobs.scope.outputs.data_only }}
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      data_only: ${{ steps.paths.outputs.data_only }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "data_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE" "$HEAD"
+          git diff --no-renames --name-only -z "$BASE" "$HEAD" > "$RUNNER_TEMP/sat-paths"
+          sat=false
+          other=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              reports/sat-manager/*|plugin/tools/*source_watch.py|plugin/tests/test_*source_watch.py|plugin/tests/test_sat_package_index.py|docs/WARDER-SAT-MANAGER.md) sat=true ;;
+              .github/workflows/satellite-selectors-release.yml|.github/workflows/sat-change-scope.yml|.github/workflows/piconhub-plugin-core.yml|.github/workflows/verify-openpli-compatibility.yml) ;;
+              *) other=true ;;
+            esac
+          done < "$RUNNER_TEMP/sat-paths"
+          if [[ "$other" == true ]]; then sat=false; fi
+          echo "data_only=$sat" >> "$GITHUB_OUTPUT"
