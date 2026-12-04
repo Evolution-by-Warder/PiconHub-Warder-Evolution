@@ -204,7 +204,7 @@ def release_asset_plan(envelope, baseline, package_dir):
                                          bytes=size, sha256=digest))
     # No release is necessary for an empty list. This is a staging plan,
     # not a catalogue and not a production input for existing clients.
-    return dict(repository=repo, source_commit=ref, release_tag="picon-data-"+ref,
+    return dict(repository=repo, source_commit=ref, release_tag="picon-data-"+ref, make_latest="false",
                 assets=[jobs[digest] for digest in sorted(jobs)], packages=bindings)
 
 
@@ -234,6 +234,9 @@ def verified_release_urls(plan, read_json=None, verify_download=None):
                 if proc.wait() or (count, digest.hexdigest()) != (expected_size, expected_digest):
                     raise ValueError("downloaded Release asset integrity mismatch")
     tag = plan["release_tag"]
+    latest = read_json(root + "/releases/latest")
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", str(latest.get("tag_name", ""))):
+        raise ValueError("Latest no longer points at a PiconHub software release")
     release = read_json(root + "/releases/tags/" + tag)
     if release.get("immutable") is not True or release.get("draft") is not False or release.get("tag_name") != tag:
         raise ValueError("picon data Release is not public and immutable")
