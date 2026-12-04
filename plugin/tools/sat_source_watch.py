@@ -7,6 +7,7 @@ An --advance requires separately reviewed candidates and explicit execution.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,70 @@ def compare(repo: str, old: str, new: str) -> dict:
     return api("/repos/" + repo + "/compare/" + old + "..." + new + "?per_page=100")
 
 
+def read_package_index(repo: str, revision: str) -> bytes:
+    if repo != "oe-alliance/picons-feed" or not SHA.fullmatch(revision):
+        raise ValueError("Untrusted package index identity")
+    url = f"https://raw.githubusercontent.com/{repo}/{revision}/Packages"
+    req = urllib.request.Request(url, headers={"Accept": "text/plain", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=35) as response:
+        if response.geturl() != url or response.status != 200:
+            raise ValueError("Unverified package index response")
+        raw = response.read(2_000_001)
+        length = response.headers.get("Content-Length")
+    if len(raw) > 2_000_000 or (length is not None and int(length) != len(raw)):
+        raise ValueError("Incomplete or oversized package index")
+    return raw
+
+
+def parse_package_index(raw: bytes) -> dict:
+    entries, fields, last = {}, {}, None
+    for line in raw.decode("utf-8").splitlines() + [""]:
+        if not line.strip():
+            if fields:
+                if not all(fields.get(k) for k in ("Package", "Architecture", "Version", "Filename", "Size", "MD5Sum")):
+                    raise ValueError("Incomplete package stanza")
+                if not re.fullmatch(r"[0-9]+", fields["Size"]) or not re.fullmatch(r"[0-9a-fA-F]{32}", fields["MD5Sum"]):
+                    raise ValueError("Invalid package size or checksum")
+                key = (fields["Package"], fields["Architecture"])
+                if key in entries:
+                    raise ValueError("Duplicate package identity")
+                entries[key] = fields
+                fields, last = {}, None
+            continue
+        if line.startswith((" ", "\t")) and last:
+            fields[last] += "\n" + line.strip()
+            continue
+        key, sep, value = line.partition(":")
+        if not sep or not re.fullmatch(r"[A-Za-z0-9-]+", key) or key in fields:
+            raise ValueError("Invalid package field")
+        fields[key] = value.strip()
+        last = key
+    if not entries:
+        raise ValueError("Empty package index")
+    return entries
+
+
+def compare_package_indices(repo: str, old: str, new: str, fetch) -> dict:
+    raw_old, raw_new = fetch(repo, old), fetch(repo, new)
+    before, after = parse_package_index(raw_old), parse_package_index(raw_new)
+    changes = []
+    for key in sorted(before.keys() | after.keys()):
+        a, b = before.get(key, {}), after.get(key, {})
+        if a != b:
+            changes.append({"package": key[0], "architecture": key[1],
+                            "status": "modified" if a and b else "added" if b else "removed",
+                            "fields": {k: [a.get(k), b.get(k)] for k in sorted(a.keys() | b.keys())
+                                       if a.get(k) != b.get(k)}})
+    return {
+        "status": "CHANGED_REVIEW_REQUIRED" if changes else "UNCHANGED_SKIP",
+        "changed_path_count": int(bool(changes)),
+        "candidates": [{"path": "Packages", "status": "modified"}] if changes else [],
+        "package_changes": changes,
+        "package_counts": [len(before), len(after)],
+        "index_sha256": [hashlib.sha256(raw).hexdigest() for raw in (raw_old, raw_new)],
+    }
+
+
 def candidate(path: str, source: dict) -> bool:
     if not any(path == p or path.startswith(p) for p in source["include_paths"]):
         return False
@@ -124,7 +189,8 @@ def candidate(path: str, source: dict) -> bool:
     return Path(path).suffix.lower() in CANDIDATE_EXT
 
 
-def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare) -> dict:
+def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
+         fetch_package_index=read_package_index) -> dict:
     report = {
         "schema": 1,
         "manager": "Warder SAT Picon Manager",
@@ -164,9 +230,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
             row["current_sha"] = current
             if current == previous:
                 row["status"] = "UNCHANGED_SKIP"
+            elif source["kind"] == "package-index":
+                row.update(compare_package_indices(source["repo"], previous, current, fetch_package_index))
             else:
                 result = fetch_compare(source["repo"], previous, current)
-                files = result.get("files", [])
+                files = result["files"]
                 ahead = result.get("ahead_by", 0)
                 if result.get("status") != "ahead" or ahead < 1:
                     row["status"] = "DIVERGED_REVIEW_NO_ADVANCE"
