@@ -71,6 +71,15 @@ class SatDigitalneOfflineTests(unittest.TestCase):
         self.assertEqual(row["status"], "CHANGED_REVIEW_REQUIRED")
         self.assertTrue(any(c.get("reason") == "metadata changed" for c in row["candidates"]))
 
+    def test_html_date_preserved_but_missing_validator_blocks_advance(self):
+        names = catalog_names(HTML)
+        dated = HTML + f'\n<a href="{names[0]}">archive</a> 01.07.2026\n'.encode()
+        row = scan_source(self.source, self.unscanned, lambda: dated,
+                          lambda filename: {"content_length": "42"})
+        self.assertEqual(row["status"], "METADATA_INCOMPLETE_REVIEW_NO_ADVANCE")
+        self.assertEqual(row["snapshot"]["index_dates"][names[0]], "01.07.2026")
+        self.assertEqual(row["missing_head_validators"], 18)
+
     def test_too_small_index_fail_closed(self):
         with self.assertRaises(ValueError):
             catalog_names(b"<a href='srp.220x132-220x132.light.on.transparent_One.005jon.tar.xz'>a</a>")

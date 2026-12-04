@@ -114,8 +114,6 @@ def fetch_archive_head(name: str) -> dict[str, str]:
             "last_modified": response.headers.get("Last-Modified", "").strip(),
             "content_length": response.headers.get("Content-Length", "").strip(),
         }
-    if not (meta["etag"] or meta["last_modified"]):
-        raise ValueError("Archive has no usable ETag or Last-Modified; cannot detect same-name overwrite")
     if meta["content_length"] and not meta["content_length"].isdigit():
         raise ValueError("Invalid content length")
     return meta
@@ -126,21 +124,48 @@ def scan_source(source: dict, baseline: dict,
                 read_head=fetch_archive_head) -> dict:
     if source["url"] != CATALOG_URL or baseline["url"] != CATALOG_URL:
         raise ValueError("Unexpected SAT feed URL")
-    names = catalog_names(read_catalogue())
+    document = read_catalogue()
+    names = catalog_names(document)
     selected = requested_archives(names)
     metadata = {}
     for key, filename in selected.items():
-        metadata[key] = {"filename": filename, **read_head(filename)}
+        try:
+            head = read_head(filename)
+        except urllib.error.HTTPError as error:
+            if error.code not in (405, 501):
+                raise
+            head = {"head_unavailable": str(error.code)}
+        metadata[key] = {"filename": filename, **head}
+    unavailable = [key for key, item in metadata.items()
+                   if not item.get("etag") and not item.get("last_modified")]
+    # Pair dates only with a unique, local filename occurrence in an index row.
+    visible_dates = {}
+    pattern = r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?!\d)"
+    for row in re.split(r"</tr>|\r?\n", document.decode("utf-8", errors="replace"), flags=re.I):
+        text = re.sub(r"<[^>]*>", " ", row)
+        dates = set(re.findall(pattern, text))
+        if len(dates) != 1:
+            continue
+        found = [name for name in names if name in row or urllib.parse.quote(name) in row]
+        if len(found) == 1:
+            visible_dates.setdefault(found[0], set()).update(dates)
+    index_dates = {name: next(iter(dates)) for name, dates in visible_dates.items() if len(dates) == 1}
     snapshot = {
         "archive_names": names,
         "representative_archive_metadata": metadata,
+        "index_dates": index_dates,
     }
     current = hashlib.sha256(
         json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     previous = baseline.get("index_sha256")
     old_snapshot = baseline.get("snapshot")
-    if previous == current and old_snapshot == snapshot:
+    if unavailable:
+        status = "METADATA_INCOMPLETE_REVIEW_NO_ADVANCE"
+        candidates = [{"bundle": key, "filename": metadata[key]["filename"],
+                       "reason": "No HEAD validator; HTML dates do not prove archive byte identity"}
+                      for key in unavailable]
+    elif previous == current and old_snapshot == snapshot:
         status = "UNCHANGED_SKIP"
         candidates = []
     elif previous is None:
@@ -169,5 +194,7 @@ def scan_source(source: dict, baseline: dict,
         "archive_names_seen": len(names), "representative_head_requests": len(metadata),
         "candidates": candidates[:100], "candidate_list_truncated": len(candidates) > 100,
         "snapshot": snapshot,
+        "html_sha256": hashlib.sha256(document).hexdigest(),
+        "missing_head_validators": len(unavailable),
         "no_binary_download": True,
     }
