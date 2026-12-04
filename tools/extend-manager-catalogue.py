@@ -101,15 +101,48 @@ def extend(manifest, plan, package_dir):
     return result
 
 
+def compatible_envelope(document):
+    """Project one export to one legacy-compatible response, without copying assets."""
+    catalogue = document["selector_catalog"]
+    if catalogue["schema"] != 1:
+        raise ValueError("not a flat Manager export")
+    dynamic_ids = {row["id"] for row in catalogue["selectors"]}
+    legacy, dynamic = [], []
+    for package in document["packages"]:
+        (dynamic if package["selector_id"] in dynamic_ids else legacy).append(package)
+    if not legacy or not dynamic:
+        raise ValueError("compatible manifest requires both legacy and dynamic packages")
+    legacy_names = {url.rsplit("/", 1)[-1] for p in legacy for url in p.get("parts", [])}
+    dynamic_names = {url.rsplit("/", 1)[-1] for p in dynamic for url in p.get("parts", [])}
+    result = dict(document, packages=legacy)
+    extra_parts = []
+    if document.get("delivery") == "raw-github-parts":
+        original_parts = document["parts"]
+        names = {p["filename"] for p in original_parts}
+        if len(names) != len(original_parts) or names != legacy_names | dynamic_names:
+            raise ValueError("inconsistent part inventory")
+        result["parts"] = [p for p in original_parts if p["filename"] in legacy_names]
+        extra_parts = [p for p in original_parts if p["filename"] not in legacy_names]
+    result["selector_catalog"] = dict(schema=2, selectors=catalogue["selectors"],
+                                      packages=dynamic, parts=extra_parts)
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("manifest","plan","packages","output"):
         parser.add_argument("--"+name,type=Path,required=True)
+    parser.add_argument("--compatible-envelope", action="store_true",
+                        help="keep dynamic packages inside the extension for older receivers")
     a=parser.parse_args()
     result=extend(json.loads(a.manifest.read_bytes()),json.loads(a.plan.read_bytes()),a.packages)
+    if a.compatible_envelope:
+        result = compatible_envelope(result)
+    encoded = (json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))+"\n").encode()
+    if len(encoded)>4*1024*1024:
+        raise ValueError("manifest exceeds common receiver limit")
     with a.output.open("x", encoding="utf-8") as file:
-        json.dump(result,file,ensure_ascii=False,sort_keys=True,separators=(",",":"))
-        file.write("\n")
+        file.write(encoded.decode("utf-8"))
 
 
 if __name__=="__main__":
