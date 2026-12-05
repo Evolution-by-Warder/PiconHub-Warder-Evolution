@@ -120,12 +120,16 @@ jobs:
           from pathlib import Path
           report = json.loads(Path('/tmp/warder-sat-source-watch.json').read_text())
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+              print('Source content cycle complete: ' + str(report['complete_content_cycle']) +
+                    ' | ' + json.dumps(report['coverage_counts']), file=out)
               for row in report['sources']:
-                  line = ' '.join(str(row.get(k, '')) for k in ('id', 'status', 'current_sha', 'error'))
-                  fields = {k: row[k] for k in ("id", "status", "current_sha", "error",
+                  line = ' '.join(str(row.get(k, '')) for k in ('id', 'coverage_status', 'coverage_reason', 'error'))
+                  fields = {k: row[k] for k in ("id", "coverage_status", "coverage_reason",
+                            "signal_status", "current_sha", "error",
                             "rss_items_seen", "payload_sha256", "html_sha256",
                             "missing_head_validators", "archive_names_seen",
                             "archive_digests_verified", "archive_bytes_verified") if k in row}
+                  fields["status"] = row["coverage_status"]
                   fields["index_dates"] = (row.get("snapshot") or {}).get("index_dates", {})
                   notice = json.dumps(fields, ensure_ascii=True)[:3500].replace("%", "%25")
                   print("::notice::WARDER_SOURCE " + notice)
@@ -138,7 +142,7 @@ jobs:
           PYWATCH
           fi
           if [ "$rc" = 2 ]; then
-            echo "::warning::Source cycle incomplete. No checkpoint may be advanced."
+            echo "::warning::Source content cycle incomplete. This read-only job did not advance a checkpoint."
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi

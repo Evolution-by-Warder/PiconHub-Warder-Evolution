@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "manager": "Warder SAT Picon Manager",
-  "as_of": "2026-11-23",
+  "as_of": "2026-12-05",
   "period": "one existing SAT manager run every 14 days",
   "policy": {
     "mode": "read_only_discovery_only",
@@ -14,7 +14,13 @@
     "source_origin_deduplication": true,
     "one_report_per_cycle": true,
     "authoritative_production": "FullHDGlass/assets/warder/downloads/picons/channels/manifest.json",
-    "conditions_for_production": "Exact position/provider/Enigma2 reference, current broadcaster identity, approved graphics + all nine variants, independent QC and production publication safeguards."
+    "conditions_for_production": "Exact position/provider/Enigma2 reference, current broadcaster identity, approved graphics + all nine variants, independent QC and production publication safeguards.",
+    "coverage_contract": {
+      "PASS": "Actual contents opened and evaluated in the declared scope, with evidence bound to the reviewed revision.",
+      "SKIP": "Content demonstrably unchanged after a complete prior review of the same scope.",
+      "BLOCKED": "Content or required bytes unavailable or not authorized. Preserve checkpoint and mark cycle incomplete.",
+      "REVIEW": "Evidence inspected but ambiguous or coverage not established. Do not advance on metadata alone."
+    }
   },
   "sources": [
     {
@@ -170,7 +176,7 @@
       "include_paths": [
         "/thread/"
       ],
-      "notes": "Public forum RSS category 19 has active 2026 threads: Nephilim, stefanbenno6, ZET 71, Chocholousek, GioppyGio and others. RSS tracks changed topics only, NOT archives, IPK, images, brand identity or licenses. RSS adapter remains metadata-only. Sole acquisition exception: public attachments by Azzurra in thread 157954 via native Cloud Browser in the existing scheduled SAT manager; no login, Secrets, protected access, or GitHub-hosted acquisition. Scheduled diagnostic 2026-11-24 reported exact PNG 151974 SHA-256 match; full incremental cycle not yet verified. No separate schedule. GioppyGio forum topic mentions are duplicates of direct GioppyGio origin, never count twice. Exclude IPTV and other DTT topics. Track Azzurra thread 157954 for DTT ITALIA and Italian 9E/5W feeds. Reconcile changes against Vhannibal Motor DTT Italia before updating any package. Forum topics are advisory candidates only and are not production evidence."
+      "notes": "Public forum RSS category 19 has active 2026 threads: Nephilim, stefanbenno6, ZET 71, Chocholousek, GioppyGio and others. RSS tracks changed topics only, NOT archives, IPK, images, brand identity or licenses. RSS adapter remains metadata-only. Sole acquisition exception: public attachments by Azzurra in thread 157954 via native Cloud Browser in the existing scheduled SAT manager; no login, Secrets, protected access, or GitHub-hosted acquisition. Scheduled diagnostic 2026-11-24 reported exact PNG 151974 SHA-256 match; full incremental cycle not yet verified. No separate schedule. GioppyGio forum topic mentions are duplicates of direct GioppyGio origin, never count twice. Exclude IPTV and other DTT topics. Track Azzurra thread 157954 for DTT ITALIA and Italian 9E/5W feeds. Reconcile changes against Vhannibal Motor DTT Italia before updating any package. Forum topics are advisory candidates only and are not production evidence. Current instruction: use native Cloud Browser for public post bodies, including 149759 Picons per piece and relevant SAT authors. For any necessary originals outside Azzurra 157954, mark BLOCKED under the existing acquisition scope. RSS and topic lists never count as contents. Actual 2026-12-05 guest/browser byte evidence is in coverage_audit_20261205."
     }
   ],
   "historical_exclusions": [
