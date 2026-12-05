@@ -195,6 +195,32 @@ class SatUpdate(unittest.TestCase):
                          [p for p in output["release_assets"]["packages"] if p["sha256"] != updated["sha256"]])
         self.assertEqual(hashlib.sha256((self.folder / old["filename"]).read_bytes()).hexdigest(), old["sha256"])
 
+    def test_235e_legacy_member_is_preserved_and_cannot_be_approved(self):
+        import hashlib
+        legacy = "4115_0_2_1019_C98_3_EB0000_1019_100D_10BC.png"
+        target = "1_0_16_1E5A_C9E_3_EB0000_0_0_0.png"
+        before, after, variants = {}, {}, {}
+        self.sid = "235E"
+        for (size, family), files in self.before.items():
+            a, b = files[self.name], files[self.other]
+            key = (self.sid, family, size)
+            before[key] = self.pack(size, family, {legacy:a})
+            after[key] = self.pack(size, family, {legacy:a, target:b})
+            variants.setdefault(size, {})[family] = hashlib.sha256(b).hexdigest()
+        def verify(approved):
+            exporter.verify_sat_changes(self.sid, {"kind":"sat-tv","position":"23.5e"},
+                                        before, after, approved, self.folder)
+        verify({target:variants})
+        with self.assertRaisesRegex(ValueError, "invalid approved SAT service"):
+            verify({legacy:variants})
+        key = (self.sid, family, size)
+        for changed in ({legacy:b,target:b}, {target:b}, {legacy:a,target:b,legacy.replace("1019","101A"):a}):
+            after[key] = self.pack(size, family, changed)
+            with self.assertRaisesRegex(ValueError, "unapproved SAT PNG"):
+                verify({target:variants})
+        with self.assertRaisesRegex(ValueError, "invalid SAT PNG member"):
+            exporter.sat_inventory(dict(before[key], selector_id="260E"), self.folder)
+
     def test_rejects_unapproved_member_removal(self):
         p = self.incoming[0]
         import zipfile
