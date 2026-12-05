@@ -3721,6 +3721,45 @@
             "private_220_alternative": "96d28abb5d044c78be13665ac27f260e5acad9912495a95c07ec4ac575d96d16"
           }
         }
+      },
+      "n1-serbia": {
+        "ref": "1_0_1_4ED2_C9C_3_EB0000_0_0_0",
+        "provider": "Telekom Srbija",
+        "donor": "1_0_1_5BA_75FC_16E_A00000_0_0_0.png",
+        "donor_selector": "160E",
+        "verified_transparent_bytes": {
+          "50x30": "f2290d171bf62b6175cca4621a7913ad102798ffd33d329df2b2dad7e4c6b6a1",
+          "220x132": "e68dae0877c29ea249f0962238a27b1f83a16a76adc45db37b3a7a03b248cc6c",
+          "400x240": "1650e4897ec877fca545d31e718d3cb7f847e5e6a54f2a7d86c5ca3c8e786157"
+        },
+        "masters": {
+          "WHITE": {
+            "qc": "PASS",
+            "50x30": "022d67eb94446e9876789c8812e5e2c7903636bc10efd210250ae5c2ee7ab4ac",
+            "220x132": "271bf8e61946377062321833e2fc27d3c5631413b0eb3c993ec8bdd8f98c0628",
+            "400x240": "072b45134348ea35a0c6fa6aacaf5cb8d7bafbd072d209677eda9b4b16851782"
+          },
+          "BLACK": {
+            "qc": "REVIEW",
+            "private_220_alternative": "deebbf4c5709c9987ef72a57d206c2bac4bda286d49581e40a51038f657a34b5"
+          }
+        },
+        "identity_proof": {
+          "url": "https://sk.kingofsat.net/detail-n1-ser",
+          "donor_16E": {
+            "network": "Total TV",
+            "onid": 366,
+            "tsid": 30204,
+            "sid": 1466
+          },
+          "target_235E": {
+            "network": "Telekom Srbija",
+            "onid": 3,
+            "tsid": 3228,
+            "sid": 20178
+          },
+          "note": "N1 Serbia matched on both multiplexes and Vhannibal. BLACK remains in REVIEW; WHITE passed protected rendering."
+        }
       }
     },
     "variant_sources": {
@@ -3863,7 +3902,7 @@
     "limits": [
       "No release or changes to receiver manifest. Built-in 235E (also 130E, 260E etc.) cannot bind a Release asset in either shipped reader. Some existing ZIPs exceed the 20 MiB per Release limit. Keep the original parts and URLs.",
       "Existing data workflow contents:read; authenticated Work connector lacks binary Release upload and workflow_dispatch. Data-only PR can run read-only data CI. No write permission or second scheduler was added.",
-      "23.5E: Nova S SD/HD donors from 16E have different marks; confirm current on-air identity. N1 BiH regional donor contains BIH, distinct from N1 Hrv. N1 Serbia provider/region of generic donor not independently proven. WE-UKRAINE+ 4.8E donor filename is assigned to the plain service in lamedb but the actual artwork and upstream show the plus; visual decision held. Belle Amie external redistribution permission pending.",
+      "23.5E: Nova S SD/HD donors from 16E have different marks; confirm current on-air identity. N1 BiH regional donor contains BIH, distinct from N1 Hrv. N1 Serbia identified on both multiplexes; blue primary artwork remains low contrast on BLACK. WE-UKRAINE+ 4.8E donor filename is assigned to the plain service in lamedb but the actual artwork and upstream show the plus; visual decision held. Belle Amie external redistribution permission pending.",
       "Al Wousta and Sharjah Quran TV on BLACK: no verified light broadcaster variant. Sharqiya green Kalba logo differs from previous red-circle brand; check identity before extending this PNG to any other side. Sharjah Quran radio, Sharjah Radio, Pulse95 SHJ, WATAR SHJ remain separate. Lucky Cat remains DVB-T.",
       "External original logos for visual review only until redistribution rights are evidenced. No data uploads, no software artifacts, no archived cases reopened."
     ],
