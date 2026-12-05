@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/satellite-selectors-release.yml'
       - 'reports/sat-manager/**'
+      - 'tools/extend-manager-catalogue.py'
+      - 'tools/test_manager_production_projection.py'
       - 'plugin/tools/*source_watch.py'
       - 'plugin/tests/test_*source_watch.py'
       - 'plugin/tests/test_sat_package_index.py'
@@ -92,6 +94,10 @@ jobs:
             plugin/tools
             plugin/tests
             reports/sat-manager
+            tools
+      - name: Check incremental SAT Release projection
+        if: github.event_name == 'pull_request'
+        run: python3 tools/test_manager_production_projection.py
       - name: Check SAT source adapters
         if: github.event_name == 'pull_request'
         run: |

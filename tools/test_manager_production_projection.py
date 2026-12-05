@@ -95,5 +95,180 @@ class ReleaseProjection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "metadata mismatch"):
                 exporter.verified_release_urls(plan,api,lambda *a: verified.append(a))
 
+class SatUpdate(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        import struct
+        import tempfile
+        import zipfile
+        import zlib
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.name = "1_0_19_1_2_3_19A0000_0_0_0.png"
+        self.other = self.name.replace("19_1_", "19_2_")
+        self.added = self.name.replace("19_1_", "19_3_")
+        self.sid = "410E"
+        self.row = dict(id=self.sid, kind="sat-tv", position="41.0e", label="41 E")
+        self.before = {}
+        self.approved = {self.name:{}, self.added:{}}
+        self.base = dict(packages=[], release_assets=dict(schema=1, selectors=[self.row], packages=[]))
+        def png(size, colour):
+            width, height = map(int,size.split("x"))
+            def chunk(kind,data):
+                return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+            pixels = (b"\0" + bytes([colour])*width)*height
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",struct.pack(">IIBBBBB",width,height,8,0,0,0,0))
+                    + chunk(b"IDAT",zlib.compress(pixels)) + chunk(b"IEND",b""))
+        def pack(size,family,files):
+            import io
+            wire = io.BytesIO()
+            with zipfile.ZipFile(wire,"w") as archive:
+                for name,data in files.items():
+                    archive.writestr(zipfile.ZipInfo(name),data)
+            data = wire.getvalue()
+            h = hashlib.sha256(data).hexdigest()
+            (self.folder/(h+".zip")).write_bytes(data)
+            return dict(selector_id=self.sid, orbital_position="41.0e", family=family,
+                        resolution=size, filename=h+".zip", sha256=h, bytes=len(data))
+        self.pack = pack
+        self.incoming = []
+        for size in exporter.SAT_SIZES:
+            for values in self.approved.values():
+                values[size] = {}
+            for family in exporter.SAT_FAMILIES:
+                original = {self.name:png(size,0),self.other:png(size,1)}
+                self.before[(size,family)] = original
+                old = pack(size,family,original)
+                old["url"] = self.url(old,"1")
+                self.base["release_assets"]["packages"].append(old)
+                next_files = dict(original)
+                next_files[self.added] = png(size,2)
+                if (size,family)==("220x132","channel-white"):
+                    next_files[self.name] = png(size,3)
+                for name in self.approved:
+                    self.approved[name][size][family] = hashlib.sha256(next_files[name]).hexdigest()
+                self.incoming.append(pack(size,family,next_files))
+
+    @staticmethod
+    def url(p,tag):
+        return ("https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/download/"
+                + "picon-data-"+tag*40+"/"+p["sha256"]+".zip")
+
+    def envelope(self):
+        return dict(generated_from=dict(repository="Evolution-by-Warder/PiconHub-Warder-Evolution",
+                                        ref="2"*40),
+                    selector_catalog=dict(selectors=[self.row],packages=self.incoming))
+
+    def plan(self,baseline=None):
+        return exporter.release_asset_plan(self.envelope(),self.base if baseline is None else baseline,
+                                          self.folder,{self.sid:self.approved})
+
+    def test_existing_update_preserves_members_and_unique_binding_on_retry(self):
+        base_copy = copy.deepcopy(self.base)
+        plan = self.plan()
+        by_digest = {p["sha256"]:self.url(p,"2") for p in self.incoming}
+        output = exporter.release_projection(self.envelope(),self.base,plan,by_digest)
+        self.assertEqual(self.base,base_copy)
+        self.assertEqual(len(output["release_assets"]["packages"]),9)
+        self.assertEqual(len(self.plan(output)["assets"]),0)
+        self.assertEqual(exporter.release_projection(self.envelope(),output,self.plan(output),{}),output)
+
+    def test_one_changed_variant_keeps_eight_existing_urls(self):
+        import hashlib
+        import zipfile
+        binding = ("220x132", "channel-white")
+        old = next(p for p in self.base["release_assets"]["packages"]
+                   if (p["resolution"], p["family"]) == binding)
+        incoming = next(p for p in self.incoming if (p["resolution"], p["family"]) == binding)
+        with zipfile.ZipFile(self.folder / incoming["filename"]) as z:
+            files = {self.name:z.read(self.name), self.other:z.read(self.other)}
+        self.incoming = [self.pack(*binding, files)]
+        del self.approved[self.added]
+        plan = self.plan()
+        self.assertEqual(len(plan["assets"]), 1)
+        updated = self.incoming[0]
+        self.assertNotEqual(updated["sha256"], old["sha256"])
+        output = exporter.release_projection(self.envelope(), self.base, plan,
+                                              {updated["sha256"]:self.url(updated, "2")})
+        self.assertEqual([p for p in self.base["release_assets"]["packages"] if p != old],
+                         [p for p in output["release_assets"]["packages"] if p["sha256"] != updated["sha256"]])
+        self.assertEqual(hashlib.sha256((self.folder / old["filename"]).read_bytes()).hexdigest(), old["sha256"])
+
+    def test_rejects_unapproved_member_removal(self):
+        p = self.incoming[0]
+        import zipfile
+        with zipfile.ZipFile(self.folder/p["filename"]) as z:
+            files = {n:z.read(n) for n in z.namelist() if n != self.other}
+        self.incoming[0] = self.pack(p["resolution"],p["family"],files)
+        with self.assertRaisesRegex(ValueError,"unapproved SAT PNG"):
+            self.plan()
+
+    def test_missing_variant_wrong_category_and_unverified_baseline(self):
+        del self.approved[self.added]["50x30"]["channel-white"]
+        with self.assertRaisesRegex(ValueError,"incomplete approved SAT styles"):
+            self.plan()
+        self.approved.pop(self.added)
+        self.row["kind"] = "sat-radio"
+        with self.assertRaisesRegex(ValueError,"incorrect service category"):
+            self.plan()
+        self.row["kind"] = "sat-tv"
+        old = self.base["release_assets"]["packages"][0]
+        (self.folder/old["filename"]).write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError,"missing or oversized SAT archive"):
+            self.plan()
+
+    def test_crc_of_actual_member_and_stable_staging_name(self):
+        import hashlib
+        import zipfile
+        package = self.incoming[0]
+        old = self.base["release_assets"]["packages"][0]
+        old["filename"] = package["filename"] = "existing-logical-name.zip"
+        data = (self.folder/(package["sha256"]+".zip")).read_bytes()
+        (self.folder/package["filename"]).write_bytes(data)
+        plan = self.plan()
+        self.assertIn(package["sha256"]+".zip", [a["filename"] for a in plan["assets"]])
+        damaged = bytearray(data)
+        damaged[damaged.index(b"IHDR") + 12] ^= 1
+        package["sha256"] = hashlib.sha256(damaged).hexdigest()
+        (self.folder/package["filename"]).write_bytes(damaged)
+        with self.assertRaises(zipfile.BadZipFile):
+            self.plan()
+
+    def test_namespace_and_delta_approval_through_cli(self):
+        import hashlib
+        import json
+        import subprocess
+        import sys
+        self.row["position"] = "23.5e"
+        with self.assertRaisesRegex(ValueError, "namespace"):
+            self.plan()
+        self.row["position"] = "41.0e"
+        manager = dict(schema=1, generated_from=self.envelope()["generated_from"],
+                       packages=[dict(selector_id="192E", family="channel-white",
+                                      resolution="220x132", sha256="d"*64, bytes=42, filename="unused.zip")])
+        baseline = dict(manager, release_assets=self.base["release_assets"])
+        manager["packages"] = manager["packages"] + self.incoming
+        ready = dict(state="READY", selector_id=self.sid, catalogue_kind="sat-tv",
+                     catalogue_label=self.row["label"], orbital_position="41.0e", approved_pngs=self.approved)
+        for name, value in [("base",baseline),("manager",manager),("plan",dict(selectors=[ready]))]:
+            (self.folder/name).write_text(json.dumps(value))
+        output = self.folder/"output"
+        subprocess.run([sys.executable, exporter.__file__, "--manifest", str(self.folder/"manager"),
+                        "--plan", str(self.folder/"plan"), "--packages", str(self.folder),
+                        "--output", str(output), "--compatible-envelope", "--production-baseline",
+                        str(self.folder/"base"), "--baseline-sha256",
+                        hashlib.sha256((self.folder/"base").read_bytes()).hexdigest(),
+                        "--release-assets-plan-only"], check=True, capture_output=True)
+        self.assertEqual({a["sha256"] for a in json.loads(output.read_bytes())["assets"]},
+                         {p["sha256"] for p in self.incoming})
+
+    def test_raw_binding_fails_before_upload(self):
+        old = self.base["release_assets"]["packages"].pop()
+        self.base["packages"].append(old)
+        with self.assertRaisesRegex(ValueError,"RAW selector"):
+            self.plan()
+
+
 if __name__ == '__main__':
     unittest.main()
