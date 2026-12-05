@@ -11,7 +11,7 @@ ITEMS = [
     ("Transparent Picons by stefanbenno6", "12345", "Mon, 23 Nov 2026 08:15:00 GMT"),
     ("Nephilim Enigma2 Picons 220x132", "12346", "Mon, 23 Nov 2026 07:59:00 GMT"),
     ("Picons 13 Est by GioppyGio", "12347", "Mon, 23 Nov 2026 07:40:00 GMT"),
-    ("Picons DTT ITALIA by Azzurra", "12348", "Mon, 23 Nov 2026 07:30:00 GMT"),
+    ("Picons DVB-T local terrestrial", "12348", "Mon, 23 Nov 2026 07:30:00 GMT"),
     ("Rakuten IPTV picons", "12349", "Mon, 23 Nov 2026 07:28:00 GMT"),
 ]
 
@@ -49,11 +49,18 @@ class LinuxSatForumFeedTest(unittest.TestCase):
         self.assertEqual(row["changed_path_count"], 3)
         self.assertTrue(row["no_attachment_download"])
 
-    def test_azzurra_is_tracked_by_thread_id(self):
-        feed = xml(ITEMS + [("Picons DTT ITALIA by Azzurra", "157954", ITEMS[0][2])])
+    def test_sat_scope_not_author_or_thread_id(self):
+        feed = xml(ITEMS + [
+            ("Picons DTT ITALIA by Azzurra", "157954", ITEMS[0][2]),
+            ("Picons DTT ITALIA by Other Author", "55555", ITEMS[0][2]),
+            ("DTT 5°W multistream picons", "44444", ITEMS[0][2]),
+            ("Picons per piece", "149759", ITEMS[0][2]),
+            ("IPTV DTT Italia", "22222", ITEMS[0][2]),
+        ])
         report = scan_source(self.source, self.new, lambda: feed)
-        self.assertIn("157954", [row["thread_id"] for row in report["candidates"]])
-        self.assertNotIn("12348", [row["thread_id"] for row in report["candidates"]])
+        ids = {row["thread_id"] for row in report["candidates"]}
+        self.assertTrue({"157954", "55555", "44444", "149759"} <= ids)
+        self.assertFalse({"12348", "22222"} & ids)
 
     def test_unchanged_feed_skipped(self):
         first = scan_source(self.source, self.new, lambda: xml())

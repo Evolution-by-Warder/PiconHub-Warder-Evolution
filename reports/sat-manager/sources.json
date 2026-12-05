@@ -4,7 +4,7 @@
   "as_of": "2026-12-05",
   "period": "one existing SAT manager run every 14 days",
   "policy": {
-    "mode": "read_only_discovery_only",
+    "mode": "read_only_source_watch_with_separate_reviewed_acquisition",
     "archive_first": "Exclude existing archived_nonprogram_references 75 before any candidate processing",
     "no_separate_schedule": true,
     "no_automatic_external_artwork_import": true,
@@ -20,7 +20,14 @@
       "SKIP": "Content demonstrably unchanged after a complete prior review of the same scope.",
       "BLOCKED": "Content or required bytes unavailable or not authorized. Preserve checkpoint and mark cycle incomplete.",
       "REVIEW": "Evidence inspected but ambiguous or coverage not established. Do not advance on metadata alone."
-    }
+    },
+    "linuxsat_public_attachment_scope": "Public relevant SAT topics and attachments of all authors via the existing manager native Cloud Browser as guest. RSS is discovery only. No account, Secrets, CAPTCHA bypass, protected material or GitHub Actions acquisition. Per-file provenance, integrity, exact identity and distribution rights are separate checks.",
+    "artwork_preference": [
+      "approved Warder artwork",
+      "current official broadcaster original",
+      "verified permissible supplemental original"
+    ],
+    "supplemental_monitoring": "Recurring technical, regional, community and news sources need a current content receipt. Targeted artwork databases are only included when queried for a named candidate. A planned event is never an active reference. FlySat is excluded."
   },
   "sources": [
     {
@@ -139,7 +146,7 @@
       "include_paths": [
         "srp.*.tar.xz"
       ],
-      "notes": "HTML catalogue last inspected 2026-11-23. SRP .tar.xz Enigma2 picons: CanalPlus, AntikSAT, FreeSAT, DigiSK/TellyCZ, multi 13/16/19/23/28E, Ciefp Motor 75E-34W, Hotbird 13E, Astra 19.2E, Eutelsat 16E, Turksat 42E. Track filename set and at most two transparent archive HEAD ETag/Last-Modified headers per group. Do not GET/download .tar.xz, .ipk, .deb, .7z or copy logos. Exclude DVB-T/ArchivCZSK SNP from SAT work. Own artwork licence not stated on page: verify rights and exact service before any future production.",
+      "notes": "HTML catalogue last inspected 2026-11-23. SRP .tar.xz Enigma2 picons: CanalPlus, AntikSAT, FreeSAT, DigiSK/TellyCZ, multi 13/16/19/23/28E, Ciefp Motor 75E-34W, Hotbird 13E, Astra 19.2E, Eutelsat 16E, Turksat 42E. The scan adapter tracks canonical variants using listing, bounded metadata and pinned hashes where required. No .ipk, .deb, .7z or automatic logo imports. Exclude DVB-T/ArchivCZSK SNP from SAT work. Own artwork licence not stated on page: verify rights and exact service before any future production. The watcher does not unpack archives. The manager may separately review the relevant public archive contents as bounded inspection with pinned SHA-256 and no artwork import.",
       "collection_priorities": [
         "CanalPlus",
         "AntikSAT",
@@ -163,7 +170,7 @@
       "include_paths": [
         "/picons/220x132/gioppygio-ful-trs-220x132-*.zip"
       ],
-      "notes": "SNP/name-based SAT picon archives, 220x132 canonical Ful-Trs style; same art appears in Silver/Egami/Elegant-Nero/Grounge-Gold/Trs-Gold and 417x250. Homepage publicly lists 1.9E, 4.8E, 7E, 9E, 13E, 16E, 19.2E, 23.5E, 25.5E, 26E, 28.2E, 36E, 39E, 42E, 45E and western positions 0.8W, 4W, 5W, 7W, 8W, 30W, motor 34W-70E. Watch HTML + HEAD metadata of one style only; no binary downloads or automatic service-name-to-reference mapping. Source licensing unknown; require clearance before reuse."
+      "notes": "SNP/name-based SAT picon archives, 220x132 canonical Ful-Trs style; same art appears in Silver/Egami/Elegant-Nero/Grounge-Gold/Trs-Gold and 417x250. Homepage publicly lists 1.9E, 4.8E, 7E, 9E, 13E, 16E, 19.2E, 23.5E, 25.5E, 26E, 28.2E, 36E, 39E, 42E, 45E and western positions 0.8W, 4W, 5W, 7W, 8W, 30W, motor 34W-70E. The scan adapter watches HTML + HEAD metadata of one style only and does not download archives or automatically map service names to references. Source licensing unknown; require clearance before reuse. The manager may separately inspect relevant public ZIP member contents. Any archive and forum mirror carrying the same artwork are not separate reuse permissions."
     },
     {
       "id": "linuxsat-e2-picons-forum",
@@ -176,7 +183,7 @@
       "include_paths": [
         "/thread/"
       ],
-      "notes": "Public forum RSS category 19 has active 2026 threads: Nephilim, stefanbenno6, ZET 71, Chocholousek, GioppyGio and others. RSS tracks changed topics only, NOT archives, IPK, images, brand identity or licenses. RSS adapter remains metadata-only. Sole acquisition exception: public attachments by Azzurra in thread 157954 via native Cloud Browser in the existing scheduled SAT manager; no login, Secrets, protected access, or GitHub-hosted acquisition. Scheduled diagnostic 2026-11-24 reported exact PNG 151974 SHA-256 match; full incremental cycle not yet verified. No separate schedule. GioppyGio forum topic mentions are duplicates of direct GioppyGio origin, never count twice. Exclude IPTV and other DTT topics. Track Azzurra thread 157954 for DTT ITALIA and Italian 9E/5W feeds. Reconcile changes against Vhannibal Motor DTT Italia before updating any package. Forum topics are advisory candidates only and are not production evidence. Current instruction: use native Cloud Browser for public post bodies, including 149759 Picons per piece and relevant SAT authors. For any necessary originals outside Azzurra 157954, mark BLOCKED under the existing acquisition scope. RSS and topic lists never count as contents. Actual 2026-12-05 guest/browser byte evidence is in coverage_audit_20261205."
+      "notes": "RSS records public topic changes, not post bodies, attachments, DVB identity or rights. Review public relevant SAT posts and obtain new needed public attachments of any contributor in the same scheduled manager native Cloud Browser as guest. Do not retry GitHub Actions for attachments. Work from the last complete content checkpoint, record exact post/attachment IDs and SHA-256, live DVB proof and rights separately. Keep relevant 9E/5W Italian DTT SAT relay signals, ignore IPTV and purely terrestrial topics. GioppyGio forum and direct archives are one origin. See source-watch-state.json#source_expansion_20261205. Older Azzurra-only acquisition decisions are superseded."
     }
   ],
   "historical_exclusions": [
@@ -187,6 +194,148 @@
     {
       "repo": "dreamboxone/online-picons",
       "reason": "An installer/downloader plugin, not independently validated original artwork; avoid duplicated source."
+    }
+  ],
+  "supplemental_sources": [
+    {
+      "id": "satbeams",
+      "name": "Satbeams",
+      "url": "https://satbeams.com/",
+      "kind": "editorial-content",
+      "role": "technical",
+      "cadence": "each-cycle",
+      "priority": "high",
+      "incremental": "Dated /news transponder rows by date, orbit, transponder and SID. Confirm the full DVB tuple with a primary source."
+    },
+    {
+      "id": "satinform",
+      "name": "SatInform",
+      "url": "https://satinform.com/",
+      "kind": "editorial-content",
+      "role": "technical",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use /latest and its RSS as discovery. Read dated live frequency entries, archive stable links and check refresh lag."
+    },
+    {
+      "id": "sat-universe",
+      "name": "Sat-Universe",
+      "url": "https://www.sat-universe.com/",
+      "kind": "editorial-content",
+      "role": "community",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Watch Transponder News public replies by last verified post ID, not forum homepage dates."
+    },
+    {
+      "id": "satellites-uk",
+      "name": "Satellites.co.uk",
+      "url": "https://www.satellites.co.uk/forums/",
+      "kind": "editorial-content",
+      "role": "community",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use Daily Transponder News and Updates, then full public posts by thread/post ID and date."
+    },
+    {
+      "id": "satelitnatv",
+      "name": "SatelitnáTV.sk",
+      "url": "https://www.satelitnatv.sk/",
+      "kind": "editorial-content",
+      "role": "regional-news",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use feed and dated SAT articles; verify operator, frequency and reference separately."
+    },
+    {
+      "id": "broadband-tv-news",
+      "name": "Broadband TV News",
+      "url": "https://www.broadbandtvnews.com/",
+      "kind": "editorial-content",
+      "role": "news",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use dated news permalinks and publication/modification dates. Deduplicate press releases."
+    },
+    {
+      "id": "advanced-television",
+      "name": "Advanced Television",
+      "url": "https://www.advanced-television.com/",
+      "kind": "editorial-content",
+      "role": "news",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use feed and full dated article URLs, retain territory/operator and scheduled versus live."
+    },
+    {
+      "id": "newscaststudio",
+      "name": "NewscastStudio",
+      "url": "https://www.newscaststudio.com/",
+      "kind": "editorial-content",
+      "role": "news",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use Branding articles, stable article URLs and explicit affected stations."
+    },
+    {
+      "id": "brandemia",
+      "name": "Brandemia",
+      "url": "https://brandemia.org/",
+      "kind": "editorial-content",
+      "role": "news",
+      "cadence": "each-cycle",
+      "priority": "supplemental",
+      "incremental": "Use actual editorial Noticias y Actualidad, not the training homepage. Filter TV branding and follow official press kit."
+    },
+    {
+      "id": "logopedia",
+      "name": "Logopedia",
+      "url": "https://logos.fandom.com/wiki/Logopedia",
+      "kind": "editorial-content",
+      "role": "artwork-lookup",
+      "cadence": "targeted",
+      "priority": "targeted",
+      "incremental": "Current channel page, exact artwork revision, provenance only."
+    },
+    {
+      "id": "lyngsat-logo",
+      "name": "LyngSat Logo",
+      "url": "https://www.lyngsat.com/logo/",
+      "kind": "editorial-content",
+      "role": "artwork-lookup",
+      "cadence": "targeted",
+      "priority": "targeted",
+      "incremental": "Country/station record, date and actual file magic; adjacent LyngSat technical evidence is the same publisher."
+    },
+    {
+      "id": "wikimedia-commons",
+      "name": "Wikimedia Commons",
+      "url": "https://commons.wikimedia.org/",
+      "kind": "editorial-content",
+      "role": "artwork-lookup",
+      "cadence": "targeted",
+      "priority": "targeted",
+      "incremental": "Exact file history and original bytes, authorship, template, trademark and source restrictions for the actual mark."
+    },
+    {
+      "id": "seeklogo",
+      "name": "Seeklogo",
+      "url": "https://seeklogo.com/",
+      "kind": "editorial-content",
+      "role": "artwork-lookup",
+      "cadence": "targeted",
+      "priority": "targeted",
+      "incremental": "Exact channel file page and actual vector/PNG bytes, evaluate provenance and terms before reuse."
+    },
+    {
+      "id": "brands-of-the-world",
+      "name": "Brands of the World",
+      "url": "https://www.brandsoftheworld.com/",
+      "kind": "editorial-content",
+      "role": "artwork-lookup",
+      "cadence": "targeted",
+      "priority": "targeted",
+      "incremental": "Exact channel file identity; confirm EPS/AI provenance, date and distribution rights without running external files."
     }
   ]
 }

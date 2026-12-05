@@ -33,6 +33,18 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def supplemental_sources(config):
+    return config.get("supplemental_sources", [])
+
+
+def active_sources(config, reviewed=None):
+    """Recurring sources are mandatory, artwork sources join only when targeted."""
+    return config["sources"] + [
+        s for s in supplemental_sources(config)
+        if s["cadence"] == "each-cycle" or s["id"] in (reviewed or {})
+    ]
+
+
 def validate(config: dict, state: dict) -> None:
     if config.get("schema") != 1 or state.get("schema") != 1:
         raise ValueError("Unexpected schema")
@@ -86,6 +98,24 @@ def validate(config: dict, state: dict) -> None:
             raise ValueError("Unsupported source kind: " + sid)
         if not item["include_paths"] or any(p.startswith("/") or ".." in p for p in item["include_paths"]):
             raise ValueError("Unsafe source path filters: " + sid)
+
+    for item in supplemental_sources(config):
+        sid = item["id"]
+        target = urllib.parse.urlsplit(item["url"])
+        if (sid in ids or not re.fullmatch(r"[a-z0-9-]+", sid)
+                or target.scheme != "https" or not target.hostname or target.username
+                or item.get("kind") != "editorial-content"
+                or item.get("cadence") not in {"each-cycle", "targeted"}
+                or (item["cadence"] == "targeted") != (item["role"] == "artwork-lookup")
+                or not item.get("incremental")):
+            raise ValueError("Invalid supplemental source: " + sid)
+        ids.add(sid)
+        baseline = state.get("sources", {}).get(sid)
+        if not isinstance(baseline, dict) or baseline.get("url") != item["url"]:
+            raise ValueError("Missing or mismatched supplemental checkpoint: " + sid)
+        sha = baseline.get("index_sha256")
+        if sha is not None and not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise ValueError("Invalid supplemental checkpoint hash: " + sid)
 
 
 def api(path: str) -> dict:
@@ -225,7 +255,7 @@ def forum_review(baseline, answer):
 
 def annotate_coverage(config, state, report, reviewed=None):
     """Do not promote a branch tip, HEAD response or RSS fingerprint to content coverage."""
-    known = {s["id"]: s for s in config["sources"]}
+    known = {s["id"]: s for s in active_sources(config, reviewed)}
     observed = [row["id"] for row in report["sources"]]
     if not known or len(observed) != len(known) or set(observed) != known.keys():
         raise ValueError("Content coverage must account for each source exactly once")
@@ -238,7 +268,22 @@ def annotate_coverage(config, state, report, reviewed=None):
         baseline = state["sources"][sid]
         prior = baseline.get("content_review") or {}
         row["signal_status"] = row["status"]
-        if kind == "rss-forum" and sid in reviewed:
+        if kind == "editorial-content":
+            answer = reviewed.get(sid)
+            if answer is None:
+                result, reason = "REVIEW", "No current reviewed content inventory for this registered source"
+            else:
+                answer = content_review(row, answer)
+                if answer["result"] == "PASS" and not re.fullmatch(r"[a-f0-9]{64}", str(row["current_sha"])):
+                    raise ValueError("A supplemental PASS requires an exact SHA-256 content inventory")
+                row["content_review"] = answer
+                if (answer["result"] == "PASS" and prior.get("result") == "PASS"
+                        and row["current_sha"] == row["previous_sha"] == prior.get("current_sha")
+                        and answer["scope"] == prior.get("scope")):
+                    result, reason = "SKIP", "Complete prior content review matches this exact inventory and scope"
+                else:
+                    result, reason = answer["result"], answer["scope"]
+        elif kind == "rss-forum" and sid in reviewed:
             answer = content_review(row, reviewed[sid])
             forum_review(baseline, answer)
             row["content_review"] = answer
@@ -278,8 +323,20 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
         "no_picon_publication": True,
         "sources": [],
     }
-    for source in config["sources"]:
+    for source in active_sources(config, reviewed):
         sid = source["id"]
+        if source["kind"] == "editorial-content":
+            answer = (reviewed or {}).get(sid)
+            if answer is not None and not isinstance(answer, dict):
+                raise ValueError("Expected a supplemental content review object: " + sid)
+            report["sources"].append({
+                "id": sid, "url": source["url"], "role": source["role"],
+                "previous_sha": state["sources"][sid].get("index_sha256"),
+                "current_sha": answer.get("current_sha") if answer else None,
+                "status": "CONTENT_INVENTORY_SUBMITTED" if answer else "CONTENT_INVENTORY_PENDING",
+                "candidates": [], "changed_path_count": 0,
+            })
+            continue
         if source["kind"] in ("http-index", "site-index", "rss-forum"):
             if source["kind"] == "http-index":
                 from satdigitalne_source_watch import scan_source
@@ -335,6 +392,10 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
         report["sources"].append(row)
     report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED") for r in report["sources"])
     report["unchanged_sources"] = sum(r["status"] == "UNCHANGED_SKIP" for r in report["sources"])
+    report["targeted_sources_not_requested"] = [
+        s["id"] for s in supplemental_sources(config)
+        if s["cadence"] == "targeted" and s["id"] not in (reviewed or {})
+    ]
     return annotate_coverage(config, state, report, reviewed)
 
 
@@ -352,7 +413,8 @@ def main() -> int:
     config, state = read_json(args.config), read_json(args.state)
     validate(config, state)
     if args.validate_only:
-        print("VALID_CONFIG: 7 GitHub sources, 2 SAT picon catalogues and 1 public forum RSS; no content scan")
+        print(f"VALID_CONFIG: {len(config['sources'])} core sources and "
+              f"{len(supplemental_sources(config))} supplemental sources; no content scan")
         return 0
     result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None)
     payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
@@ -367,7 +429,7 @@ def main() -> int:
             return 2
         changed = [r for r in result["sources"] if r["coverage_status"] == "PASS"]
         if changed:
-            by_id = {s["id"]: s for s in config["sources"]}
+            by_id = {s["id"]: s for s in active_sources(config, {r["id"]: {} for r in changed})}
             for row in changed:
                 kind = by_id[row["id"]]["kind"]
                 entry = state["sources"][row["id"]]
@@ -376,6 +438,8 @@ def main() -> int:
                 if kind in ("http-index", "site-index", "rss-forum") and row["current_sha"]:
                     state["sources"][row["id"]]["index_sha256"] = row["current_sha"]
                     state["sources"][row["id"]]["snapshot"] = row["snapshot"]
+                elif kind == "editorial-content":
+                    entry["index_sha256"] = row["current_sha"]
                 elif kind in ("git", "package-index"):
                     state["sources"][row["id"]]["head_sha"] = row["current_sha"]
                 state["sources"][row["id"]]["content_review"] = row["content_review"]
