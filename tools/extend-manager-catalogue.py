@@ -453,7 +453,8 @@ def probe_builtin(baseline, request, ref, folder):
         raise ValueError("transport probe is draft-only")
     key=tuple(request["probe_package"])
     p=next(p for p in baseline["packages"] if _key(p)==key)
-    if not 20*1024*1024<p["bytes"]<=MAX_BUILTIN_BYTES or not re.fullmatch("[0-9a-f]{64}",p["sha256"]):
+    if (not 20*1024*1024<p["bytes"]<=MAX_BUILTIN_BYTES or not re.fullmatch("[0-9a-f]{64}",p["sha256"])
+            or p["sha256"] != request["archive_sha256"]):
         raise ValueError("probe requires a multipart-sized pinned ZIP")
     folder.mkdir(parents=True,exist_ok=True)
     metadata={part["filename"]:part for part in baseline["parts"]}
