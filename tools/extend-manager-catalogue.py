@@ -157,7 +157,93 @@ def production_projection(document, baseline):
     return envelope
 
 
-def release_asset_plan(envelope, baseline, package_dir):
+SAT_SIZES = ("50x30", "220x132", "400x240")
+SAT_FAMILIES = ("channel-transparent", "channel-white", "channel-black")
+SAT_PNG = re.compile(r"1_0_[0-9A-F]+(?:_[0-9A-F]+){7}\.png")
+
+
+def sat_inventory(package, package_dir):
+    """Read the actual pinned ZIP; a member list or a ZIP checksum alone is insufficient."""
+    digest = package["sha256"]
+    name = package["filename"]
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or not re.fullmatch(r"[A-Za-z0-9_.-]+[.]zip", name):
+        raise ValueError("invalid SAT archive identity")
+    path = package_dir / (digest + ".zip")
+    if not path.exists():
+        path = package_dir / name
+    if (path.is_symlink() or not path.is_file() or path.stat().st_size != package["bytes"]
+            or not 0 < package["bytes"] <= 20 * 1024 * 1024):
+        raise ValueError("missing or oversized SAT archive: " + name)
+    width, height = map(int, package["resolution"].split("x"))
+    files = {}
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("SAT archive SHA mismatch: " + name)
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            members = archive.infolist()
+            if (not 0 < len(members) <= 10000
+                    or sum(m.file_size for m in members) > 128 * 1024 * 1024):
+                raise ValueError("invalid SAT archive inventory")
+            for m in members:
+                if (not SAT_PNG.fullmatch(m.filename) or m.filename in files
+                        or m.external_attr >> 28 == 0xA or not 0 < m.file_size <= 2 * 1024 * 1024):
+                    raise ValueError("invalid SAT PNG member: " + m.filename)
+                data = archive.read(m)  # checks the member CRC
+                if (data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                        or data[16:24] != struct.pack(">II", width, height)):
+                    raise ValueError("invalid SAT PNG dimensions: " + m.filename)
+                files[m.filename] = hashlib.sha256(data).hexdigest()
+    if "png_count" in package and package["png_count"] != len(files):
+        raise ValueError("incorrect SAT PNG count")
+    return files
+
+
+def verify_sat_changes(sid, selector, before, after, approval, package_dir):
+    """Prove nine final bindings per approved service and byte preservation for all others."""
+    if not isinstance(approval, dict) or not approval:
+        raise ValueError("missing approved SAT PNG digests for " + sid)
+    position = selector["position"]
+    tenths = int(position[:-1].replace(".", ""))
+    orbit = tenths if position.endswith("e") else 3600 - tenths
+    for name, variants in approval.items():
+        if not SAT_PNG.fullmatch(name) or not isinstance(variants, dict):
+            raise ValueError("invalid approved SAT service")
+        parts = name[:-4].split("_")
+        radio = int(parts[2], 16) in (2, 10)
+        if int(parts[6], 16) >> 16 != orbit:
+            raise ValueError("service namespace does not match the satellite position: " + name)
+        if (radio != (selector["kind"] == "sat-radio") or int(parts[3], 16) == 0
+                or (not radio and int(parts[2], 16) not in (1, 17, 22, 25, 31, 32, 33))
+                or set(variants) != set(SAT_SIZES)):
+            raise ValueError("incorrect service category or incomplete SAT sizes: " + name)
+        for styles in variants.values():
+            if (not isinstance(styles, dict) or set(styles) != set(SAT_FAMILIES)
+                    or any(not isinstance(h, str) or not re.fullmatch(r"[a-f0-9]{64}", h)
+                           for h in styles.values())):
+                raise ValueError("incomplete approved SAT styles: " + name)
+    for size in SAT_SIZES:
+        for family in SAT_FAMILIES:
+            key = (sid, family, size)
+            previous = before.get(key)
+            current = after.get(key, previous)
+            if current is None:
+                raise ValueError("incomplete final SAT matrix: " + sid)
+            inventory = sat_inventory(current, package_dir)
+            for name, variants in approval.items():
+                if inventory.get(name) != variants[size][family]:
+                    raise ValueError("approved SAT PNG missing or changed: " + name)
+            if previous is not None and previous["sha256"] == current["sha256"]:
+                continue
+            old = sat_inventory(previous, package_dir) if previous is not None else {}
+            if old == inventory:
+                raise ValueError("unchanged SAT PNG set was repackaged: " + sid)
+            if {n:h for n,h in old.items() if n not in approval} != {
+                    n:h for n,h in inventory.items() if n not in approval}:
+                raise ValueError("unapproved SAT PNG addition, replacement or removal")
+
+
+def release_asset_plan(envelope, baseline, package_dir, approvals=None):
     """Plan new immutable assets only. Never emit receiver-facing URLs here."""
     extension = "selector_catalog"
     old = {}
@@ -168,6 +254,22 @@ def release_asset_plan(envelope, baseline, package_dir):
     raw_content = {(p["bytes"], p["sha256"]) for p in raw}
     for p in raw + prior:
         old.setdefault(p["filename"], set()).add((p["bytes"], p["sha256"]))
+    if len(keys) != len(raw) + len(prior):
+        raise ValueError("duplicate published package binding")
+    raw_ids = {p["selector_id"] for p in raw}
+    prior_keys = {_key(p):p for p in prior}
+    incoming = envelope[extension]["packages"]
+    after = {_key(p):p for p in incoming}
+    if len(after) != len(incoming):
+        raise ValueError("duplicate incoming package binding")
+    selectors = {r["id"]:r for r in envelope[extension]["selectors"]}
+    approvals = {} if approvals is None else approvals
+    for sid, approved in approvals.items():
+        if sid not in selectors or selectors[sid]["kind"] not in ("sat-tv", "sat-radio"):
+            raise ValueError("approval has no matching SAT selector")
+        if sid in raw_ids:
+            raise ValueError("installed receivers cannot bind a Release URL to this RAW selector: " + sid)
+        verify_sat_changes(sid, selectors[sid], prior_keys, after, approved, package_dir)
     provenance = envelope["generated_from"]
     ref = provenance["ref"]  # validated by production_projection
     repo = provenance["repository"]
@@ -176,13 +278,25 @@ def release_asset_plan(envelope, baseline, package_dir):
     for package in envelope[extension]["packages"]:
         name = package["filename"]
         content = (package["bytes"], package["sha256"])
-        if name in old and content not in old[name]:
+        key = _key(package)
+        approved_update = key in prior_keys and package["selector_id"] in approvals
+        if name in old and content not in old[name] and not approved_update:
             raise ValueError("published ZIP name cannot change content: " + name)
         previous = keys.get(_key(package))
         if previous is not None:
-            if dict(previous, url=None, parts=None) != dict(package, url=None, parts=None):
-                raise ValueError("published package cannot change: " + name)
-            continue
+            clean = lambda p: {k:v for k,v in p.items() if k not in ("url", "parts")}
+            if clean(previous) == clean(package):
+                continue
+            if not approved_update:
+                raise ValueError("published package cannot change without a verified SAT delta: " + name)
+        sid = package["selector_id"]
+        if sid in raw_ids and selectors[sid]["kind"] in ("sat-tv", "sat-radio"):
+            raise ValueError("installed receivers reject a Release overlay for RAW selector: " + sid)
+        if selectors[sid]["kind"] in ("sat-tv", "sat-radio"):
+            if (sid not in approvals or package.get("orbital_position") != selectors[sid]["position"]
+                    or package["family"] not in SAT_FAMILIES
+                    or package["resolution"] not in SAT_SIZES):
+                raise ValueError("missing approval or unsupported SAT package binding: " + name)
         if content in raw_content:
             raise ValueError("reuse the existing RAW ZIP instead of duplicating it: " + name)
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*[.]zip", name):
@@ -273,8 +387,8 @@ def release_projection(envelope, baseline, plan, urls):
         raise ValueError("unsupported prior Release extension")
     selectors = {r["id"]: r for r in old["selectors"]}
     candidate = {r["id"]: r for r in envelope["selector_catalog"]["selectors"]}
-    packages = list(old["packages"])
-    known = {(p["bytes"], p["sha256"]): p["url"] for p in packages}
+    packages = {_key(p):p for p in old["packages"]}
+    known = {(p["bytes"], p["sha256"]): p["url"] for p in packages.values()}
     for package in plan["packages"]:
         name = package["selector_id"]
         row = candidate[name]
@@ -282,9 +396,9 @@ def release_projection(envelope, baseline, plan, urls):
             raise ValueError("published Release selector cannot change")
         content = (package["bytes"], package["sha256"])
         url = known.get(content) or urls[package["sha256"]]
-        packages.append(dict({k:v for k,v in package.items() if k != "parts"}, url=url))
+        packages[_key(package)] = dict({k:v for k,v in package.items() if k != "parts"}, url=url)
     if packages:
-        result["release_assets"] = dict(schema=1, selectors=list(selectors.values()), packages=packages)
+        result["release_assets"] = dict(schema=1, selectors=list(selectors.values()), packages=list(packages.values()))
     return result
 
 
@@ -310,7 +424,8 @@ def main():
         parser.error("choose either staging or verified projection")
     if (a.release_assets_plan_only or a.verified_release_catalogue) and not a.production_baseline:
         parser.error("Release staging requires a pinned production baseline")
-    result=extend(json.loads(a.manifest.read_bytes()),json.loads(a.plan.read_bytes()),a.packages)
+    manager_plan = json.loads(a.plan.read_bytes())
+    result=extend(json.loads(a.manifest.read_bytes()),manager_plan,a.packages)
     if a.production_baseline:
         raw = a.production_baseline.read_bytes()
         if hashlib.sha256(raw).hexdigest() != a.baseline_sha256:
@@ -318,7 +433,9 @@ def main():
         baseline = json.loads(raw)
         result = production_projection(result, baseline)
         if a.release_assets_plan_only or a.verified_release_catalogue:
-            plan = release_asset_plan(result, baseline, a.packages)
+            approvals = {s["selector_id"]:s["approved_pngs"] for s in manager_plan["selectors"]
+                         if "approved_pngs" in s and s["state"] == "READY"}
+            plan = release_asset_plan(result, baseline, a.packages, approvals)
             result = (plan if a.release_assets_plan_only else
                       release_projection(result, baseline, plan, verified_release_urls(plan)))
         else:
