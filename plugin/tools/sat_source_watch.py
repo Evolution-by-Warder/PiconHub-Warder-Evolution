@@ -7,6 +7,7 @@ An --advance requires separately reviewed candidates and explicit execution.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -189,8 +190,87 @@ def candidate(path: str, source: dict) -> bool:
     return Path(path).suffix.lower() in CANDIDATE_EXT
 
 
+INCOMPLETE_COMPARISONS = {
+    "SOURCE_ERROR_NO_ADVANCE", "DIVERGED_REVIEW_NO_ADVANCE",
+    "COMPARISON_TRUNCATED_REVIEW_NO_ADVANCE", "METADATA_INCOMPLETE_REVIEW_NO_ADVANCE",
+}
+
+
+def content_review(row, review):
+    """Bind the operator's content decision to the exact observed before/after pair."""
+    if not isinstance(review, dict) or review.get("result") not in {"PASS", "REVIEW", "BLOCKED"}:
+        raise ValueError("Expected a PASS, REVIEW or BLOCKED content review")
+    if ((review.get("previous_sha"), review.get("current_sha")) !=
+            (row["previous_sha"], row["current_sha"])):
+        raise ValueError("Content review does not match the observed source revisions")
+    if (not isinstance(review.get("evidence"), str) or not review["evidence"].strip()
+            or not isinstance(review.get("scope"), str) or not review["scope"].strip()):
+        raise ValueError("Content review requires scope and evidence")
+    return review
+
+
+def forum_review(baseline, answer):
+    """Keep the Cloud Browser watermark independent of RSS availability."""
+    if answer.get("via") != "cloud-browser":
+        raise ValueError("LinuxSat content requires the existing Cloud Browser, never RSS")
+    if not re.fullmatch(r"[a-f0-9]{64}", str(answer.get("inventory_sha256", ""))):
+        raise ValueError("LinuxSat review needs a SHA-256 of the reviewed post and attachment inventory")
+    start, end = (datetime.fromisoformat(answer[k]) for k in ("reviewed_from", "reviewed_until"))
+    if start.utcoffset() is None or end.utcoffset() is None or start >= end:
+        raise ValueError("LinuxSat review requires an ordered, timezone-aware interval")
+    old = baseline.get("content_checkpoint")
+    if old and start != datetime.fromisoformat(old["reviewed_until"]):
+        raise ValueError("LinuxSat review must start at the last complete content checkpoint")
+
+
+def annotate_coverage(config, state, report, reviewed=None):
+    """Do not promote a branch tip, HEAD response or RSS fingerprint to content coverage."""
+    known = {s["id"]: s for s in config["sources"]}
+    observed = [row["id"] for row in report["sources"]]
+    if not known or len(observed) != len(known) or set(observed) != known.keys():
+        raise ValueError("Content coverage must account for each source exactly once")
+    reviewed = {} if reviewed is None else reviewed
+    if not isinstance(reviewed, dict) or reviewed.keys() - known.keys():
+        raise ValueError("Content reviews must be keyed by registered source ID")
+    for row in report["sources"]:
+        sid = row["id"]
+        kind = known[sid]["kind"]
+        baseline = state["sources"][sid]
+        prior = baseline.get("content_review") or {}
+        row["signal_status"] = row["status"]
+        if kind == "rss-forum" and sid in reviewed:
+            answer = content_review(row, reviewed[sid])
+            forum_review(baseline, answer)
+            row["content_review"] = answer
+            result, reason = answer["result"], answer["scope"]
+        elif (row["status"] in INCOMPLETE_COMPARISONS or not row["current_sha"]
+                or row.get("candidate_list_truncated")):
+            result, reason = "BLOCKED", "Source access or the comparison is incomplete"
+        elif sid in reviewed:
+            answer = content_review(row, reviewed[sid])
+            row["content_review"] = answer
+            result, reason = answer["result"], answer["scope"]
+        elif kind == "rss-forum":
+            result, reason = "BLOCKED", "Public post bodies and permitted attachments require the existing Cloud Browser"
+        elif (kind in ("git", "package-index")
+              and row["current_sha"] == row["previous_sha"]
+              and prior.get("result") == "PASS" and prior.get("current_sha") == row["current_sha"]
+              and isinstance(prior.get("evidence"), str) and prior["evidence"].strip()
+              and isinstance(prior.get("scope"), str) and prior["scope"].strip()):
+            result, reason = "SKIP", "Exact source revision already has a complete content review"
+        else:
+            result, reason = "REVIEW", "Discovery data only, or an earlier complete content review is missing"
+        row["coverage_status"], row["coverage_reason"] = result, reason
+    report["complete_content_cycle"] = all(r["coverage_status"] in {"PASS", "SKIP"} for r in report["sources"])
+    report["safe_to_advance_after_explicit_review"] = report["complete_content_cycle"]
+    report["needs_manual_review"] = not report["complete_content_cycle"]
+    report["coverage_counts"] = {s: sum(r["coverage_status"] == s for r in report["sources"])
+                                 for s in ("PASS", "SKIP", "BLOCKED", "REVIEW")}
+    return report
+
+
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
-         fetch_package_index=read_package_index) -> dict:
+         fetch_package_index=read_package_index, reviewed=None) -> dict:
     report = {
         "schema": 1,
         "manager": "Warder SAT Picon Manager",
@@ -255,15 +335,7 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
         report["sources"].append(row)
     report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED") for r in report["sources"])
     report["unchanged_sources"] = sum(r["status"] == "UNCHANGED_SKIP" for r in report["sources"])
-    report["needs_manual_review"] = any(
-        r["status"] not in ("UNCHANGED_SKIP", "UNRELATED_CHANGES_ONLY")
-        for r in report["sources"]
-    )
-    report["safe_to_advance_after_explicit_review"] = all(
-        r["status"] in ("UNCHANGED_SKIP", "UNRELATED_CHANGES_ONLY", "CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED")
-        for r in report["sources"]
-    )
-    return report
+    return annotate_coverage(config, state, report, reviewed)
 
 
 def main() -> int:
@@ -272,15 +344,17 @@ def main() -> int:
     parser.add_argument("--state", type=Path, default=STATE)
     parser.add_argument("--output", type=Path, help="Write one JSON report (otherwise stdout)")
     parser.add_argument("--validate-only", action="store_true")
+    parser.add_argument("--content-review", type=Path,
+                        help="JSON reviews keyed by source ID and bound to the exact observed revisions")
     parser.add_argument("--advance", action="store_true",
                         help="Explicitly acknowledge reviewed source changes; not an automatic publication")
     args = parser.parse_args()
     config, state = read_json(args.config), read_json(args.state)
     validate(config, state)
     if args.validate_only:
-        print("PASS: 7 GitHub sources, 2 SAT picon catalogues and 1 public forum RSS")
+        print("VALID_CONFIG: 7 GitHub sources, 2 SAT picon catalogues and 1 public forum RSS; no content scan")
         return 0
-    result = scan(config, state)
+    result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None)
     payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -289,17 +363,22 @@ def main() -> int:
         print(payload, end="")
     if args.advance:
         if not result["safe_to_advance_after_explicit_review"]:
-            print("BLOCKED: some sources diverged, errored, or could not be fully compared", file=sys.stderr)
+            print("BLOCKED: content coverage is incomplete; no checkpoint was changed", file=sys.stderr)
             return 2
-        changed = [r for r in result["sources"] if r["current_sha"] != r["previous_sha"]]
+        changed = [r for r in result["sources"] if r["coverage_status"] == "PASS"]
         if changed:
             by_id = {s["id"]: s for s in config["sources"]}
             for row in changed:
-                if by_id[row["id"]]["kind"] in ("http-index", "site-index", "rss-forum"):
+                kind = by_id[row["id"]]["kind"]
+                entry = state["sources"][row["id"]]
+                if kind == "rss-forum":
+                    entry["content_checkpoint"] = row["content_review"]
+                if kind in ("http-index", "site-index", "rss-forum") and row["current_sha"]:
                     state["sources"][row["id"]]["index_sha256"] = row["current_sha"]
                     state["sources"][row["id"]]["snapshot"] = row["snapshot"]
-                else:
+                elif kind in ("git", "package-index"):
                     state["sources"][row["id"]]["head_sha"] = row["current_sha"]
+                state["sources"][row["id"]]["content_review"] = row["content_review"]
             args.state.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             print("ACKNOWLEDGED: " + str(len(changed)) + " source checkpoint(s); no picons published", file=sys.stderr)
     return 0 if result["safe_to_advance_after_explicit_review"] else 2

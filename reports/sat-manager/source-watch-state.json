@@ -62,5 +62,538 @@
       "explanation": "Confirmed actual public RSS hyperlink on category 19 page; XML body not yet independently fetched (RSS content type unsupported by browser tool). No baseline SHA or topic completeness is claimed. Fail closed if RSS unavailable."
     }
   },
-  "note": "Seven pinned GitHub source baselines, SatDigitalne eighth, GioppyGio ninth and LinuxSat RSS tenth source. External sites require first live metadata snapshots; do not claim first monitoring is complete. Only one SAT manager task, no separate automation."
+  "note": "Seven pinned GitHub source baselines, SatDigitalne eighth, GioppyGio ninth and LinuxSat RSS tenth source. External sites require first live metadata snapshots; do not claim first monitoring is complete. Only one SAT manager task, no separate automation.",
+  "coverage_audit_20261205": {
+    "date": "2026-12-05",
+    "scope": "One manual corrective content audit. Not an official completed scheduled run.",
+    "baseline_advanced": false,
+    "content_cycle_complete": false,
+    "coverage_counts": {
+      "PASS": 1,
+      "SKIP": 0,
+      "BLOCKED": 1,
+      "REVIEW": 8
+    },
+    "sources": {
+      "openatv-oealliance-picon-feed": {
+        "coverage_status": "PASS",
+        "coverage_reason": "Exact pinned Packages body parsed, 36 entries, no picon IPK inspected.",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "03e1b8b36674adbd93eef55c304d809b28aee1e0",
+        "current_sha": "03e1b8b36674adbd93eef55c304d809b28aee1e0",
+        "changed_path_count": 0,
+        "package_stanzas": 36,
+        "packages_sha256": "7492208303e728fe10fd0beef7e5d78b7232a677f877c7f88303c18eade7c429",
+        "scope": "Packages body only; no IPK binaries fetched"
+      },
+      "picons-source": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "23 original blobs read and matched to Git: 20 artwork files plus 3 indices. 81 SRP diff lines checked. Candidate identity and reuse are not yet cleared.",
+        "signal_status": "CHANGED_REVIEW_REQUIRED",
+        "previous_sha": "cc9d7523d7ccfecddcf2933d3add9b988c6977a4",
+        "current_sha": "f2406176d03d6ebfd3b91bfd04dbcc75da2291ab",
+        "changed_path_count": 20,
+        "complete_git_compare": 24,
+        "changed_logo_and_index_blobs_verified": 23,
+        "verified_blobs": [
+          {
+            "path": "build-source/logos/al24newsinternational.dark.svg",
+            "sha256": "0827150e4b254627a77f451d9a85bb3ba1b6f71ee7c6cd2ff3fbf510443629e7",
+            "git_blob": "101a890d468f59ddb02583cf3f43c1484d91fbe1",
+            "bytes": 7155,
+            "view_box": "0 0 906.36 651.69"
+          },
+          {
+            "path": "build-source/logos/al24newsinternational.default.svg",
+            "sha256": "a5a84affaedd21504db423bf3705342809918138157be0b81b3b4544a4511b12",
+            "git_blob": "ac9324c97e18bf9c6fe6243d1b4b7a3dde5b52f8",
+            "bytes": 7191,
+            "view_box": "0 0 906.36 651.69"
+          },
+          {
+            "path": "build-source/logos/canalplusclassics.default.png",
+            "sha256": "bc3bea2f267ba085c197532c359b8baef5cb16fc69de6397e5fec3f1ee6ce905",
+            "git_blob": "a920668b8bcd02a8fb9552d83f3c844b2a9c96e9",
+            "bytes": 96240,
+            "dimensions": [
+              1800,
+              722
+            ]
+          },
+          {
+            "path": "build-source/logos/canalpluscrime.default.svg",
+            "sha256": "3f107b3d17dfd7ab00c38fb685fe34abe40b504733ab02155216389cbfde8b06",
+            "git_blob": "2de276f2de4cfdaef05646f62d8dac41efec7c10",
+            "bytes": 8092,
+            "view_box": "0,0,828.3514,331.89508"
+          },
+          {
+            "path": "build-source/logos/canalplusdrama.default.svg",
+            "sha256": "cf60cb766e225658db38ed5f480231096ab188fe39cb741e1487912ff5adaf8d",
+            "git_blob": "ac4531eb6463a2c5ce4c718b0cba9f01332b0ae3",
+            "bytes": 7364,
+            "view_box": "0 0 800 320.54"
+          },
+          {
+            "path": "build-source/logos/disneytv.default.svg",
+            "sha256": "740da0b189243501279b97836212ce2e2ae619d18ae5a2219ace67464cb258bf",
+            "git_blob": "71ac8f22914d0d80e93f9f230f0fdce3b338c425",
+            "bytes": 12188,
+            "view_box": "0 0 800 244.22"
+          },
+          {
+            "path": "build-source/logos/disneytv.light.svg",
+            "sha256": "9bf9f06f2ce0302ba787c94abd705397fa684122895735e9585755f4a26b8423",
+            "git_blob": "66042356354bbe6d843f6a0bbe2a447804d7e5b7",
+            "bytes": 12185,
+            "view_box": "0 0 800 244.22"
+          },
+          {
+            "path": "build-source/logos/glorioustv.default.png",
+            "sha256": "61011ba7a2f09783567f1eee6eba685e5b18845e62f1ea76b853625d912c58d9",
+            "git_blob": "2f6b7cbe75c4078eb4280aa5f51990c1aaca77f8",
+            "bytes": 300683,
+            "dimensions": [
+              846,
+              413
+            ]
+          },
+          {
+            "path": "build-source/logos/luckycattv.default.svg",
+            "sha256": "1a33c1d1a900158a9d885f9e3b5082f603bb8b1b0a0a2e31f60829710a85d3b1",
+            "git_blob": "70acdda8d997b961ee694eb4c3b243358042c846",
+            "bytes": 40986,
+            "view_box": "0 0 623 570"
+          },
+          {
+            "path": "build-source/logos/musicgold.dark.png",
+            "sha256": "5d141c1d8098114f7b0f628e48e00d59f258d5155cd85983d381a31da2784a1a",
+            "git_blob": "158ae43e38e482cd57602e3d2c7113c4b0259238",
+            "bytes": 94226,
+            "dimensions": [
+              1980,
+              950
+            ]
+          },
+          {
+            "path": "build-source/logos/musicgold.default.png",
+            "sha256": "3effa573cc11e0c3b6149e4454d96f099e569e1cbd08f67cc68bae2b05a3d61a",
+            "git_blob": "042ed8bd7afcde7c3b51f7532f7d2151a20ccb49",
+            "bytes": 88455,
+            "dimensions": [
+              1980,
+              950
+            ]
+          },
+          {
+            "path": "build-source/logos/musictv.default.png",
+            "sha256": "927eb66a7d6883ff7897a12b64dd300cf2c679f1673bfa926e16c45ac3d9e6d4",
+            "git_blob": "c1d6f1327ee83b76ea7f106b71cffe2cc28f8bfd",
+            "bytes": 146680,
+            "dimensions": [
+              1978,
+              960
+            ]
+          },
+          {
+            "path": "build-source/logos/musictv.light.png",
+            "sha256": "44dbece40d7e8690dfe4db6bcfeba6327df5a8ef0e930672d9b1aabd64852565",
+            "git_blob": "055a7bcb7c2630e9530f452d7261c8f5d4428d56",
+            "bytes": 107004,
+            "dimensions": [
+              1978,
+              960
+            ]
+          },
+          {
+            "path": "build-source/logos/thmanyah1.default.svg",
+            "sha256": "22b05adf9fab44364570583e0258223a3f9ec1bfbcfe2cf4941d09fa70104472",
+            "git_blob": "941530d4e6665ea20f5a7cdf54ae8b79bd10ec9d",
+            "bytes": 628,
+            "view_box": "0 0 1249.4 918.64"
+          },
+          {
+            "path": "build-source/logos/thmanyah1.light.svg",
+            "sha256": "285003c38b7854702fbce0e3f6c957568d192c3e509f4de4ad58b06522a84a93",
+            "git_blob": "ae4edd8b0a2ecd46670e6e7ed48f80af0934e956",
+            "bytes": 652,
+            "view_box": "0 0 1249.4 918.64"
+          },
+          {
+            "path": "build-source/logos/thmanyah2.default.svg",
+            "sha256": "09ee0a40e10833d8aa2cd890e21c3b2dedf8b0554e11c5c4219d88368d7d9dd2",
+            "git_blob": "a7c3a407a90177a7a340e76b0d6396102fdc58fc",
+            "bytes": 778,
+            "view_box": "0 0 1415.4 918.64"
+          },
+          {
+            "path": "build-source/logos/thmanyah2.light.svg",
+            "sha256": "2c8158fd7c911ef9739f6496ce00776a38f13c246798de137bda14300aaf0392",
+            "git_blob": "8852253158908d0cb45e1e12a03f221733e283e0",
+            "bytes": 802,
+            "view_box": "0 0 1415.4 918.64"
+          },
+          {
+            "path": "build-source/logos/thmanyah3.default.svg",
+            "sha256": "eaab3164761c1f9c2063ccde9253348118610da56a770282a639b82186ea7f97",
+            "git_blob": "01e09ea43997d73245ac452df1ae734cfd142843",
+            "bytes": 1026,
+            "view_box": "0 0 1395.4 918.64"
+          },
+          {
+            "path": "build-source/logos/thmanyah3.light.svg",
+            "sha256": "1bc357678c48e22ddb7650ffabe4d4eacdb0a57d4b774a9d9124e1426dddc5f3",
+            "git_blob": "067f0a730ccb71aedacc95891f85aef27404a8ca",
+            "bytes": 1050,
+            "view_box": "0 0 1395.4 918.64"
+          },
+          {
+            "path": "build-source/logos/vintv.default.svg",
+            "sha256": "67ede5819dd305d2ce49db537e25fc7835248339b8bf01028fae42d5092e6288",
+            "git_blob": "52faea486927587c7b11d8b88d0b8461c5bc96ca",
+            "bytes": 16063,
+            "view_box": "0 0 310.802 117.163"
+          },
+          {
+            "path": "build-source/snp.index",
+            "sha256": "a513ed7898a87a5d6e783d6f599626e91545158d6d0a6ed3c1335785233299a0",
+            "git_blob": "781d27e24809af1553204b00a46eabcc1e59e5e7",
+            "bytes": 486333,
+            "lines": 20074
+          },
+          {
+            "path": "build-source/srp.index",
+            "sha256": "2667b2d76c56a81f59165500a45a1f9b07d587169b87001c98485b5b9e622491",
+            "git_blob": "3b8b3c02ba17e914c3e305485f67e7b2923c309e",
+            "bytes": 712850,
+            "lines": 23208
+          },
+          {
+            "path": "build-source/utf8snp.index",
+            "sha256": "cd24aeeba260e483f9a2fbb623ec9c540f7614d110177028697b5dba7759978d",
+            "git_blob": "49739317fa3588cf0fbfc82e89497b66dbb60a3e",
+            "bytes": 838857,
+            "lines": 32960
+          }
+        ],
+        "leads": [
+          "Disney TV and Glorious TV SRP changes",
+          "Thmanyah 1–3 source SVGs",
+          "Belle Amie and Music India name-index signals, not authorization"
+        ]
+      },
+      "picons-channellists": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Discovery data only, or an earlier complete content review is missing",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "ba0257d06259ef2c0f8ec5b5892df165f79ad63a",
+        "current_sha": "ba0257d06259ef2c0f8ec5b5892df165f79ad63a",
+        "changed_path_count": 0,
+        "reason": "Exact unchanged tip, no incremental files; previously recorded tip bootstrap did not establish complete historical content coverage."
+      },
+      "jungla-movistar": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Discovery data only, or an earlier complete content review is missing",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "2f5062d9edb28040eb7279cfc18ccb9393e6c394",
+        "current_sha": "2f5062d9edb28040eb7279cfc18ccb9393e6c394",
+        "changed_path_count": 0,
+        "reason": "Exact unchanged tip, no incremental files; previously recorded tip bootstrap did not establish complete historical content coverage."
+      },
+      "marhycz-czsk": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Discovery data only, or an earlier complete content review is missing",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "3ee25cf88d6bfb3020326aa3bbc9a9569904370a",
+        "current_sha": "3ee25cf88d6bfb3020326aa3bbc9a9569904370a",
+        "changed_path_count": 0,
+        "reason": "Exact unchanged tip, no incremental files; previously recorded tip bootstrap did not establish complete historical content coverage."
+      },
+      "mdobes-czsk": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Discovery data only, or an earlier complete content review is missing",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "1fe6b4bcd2e3ec7336d10e605d8dba0d2acc145c",
+        "current_sha": "1fe6b4bcd2e3ec7336d10e605d8dba0d2acc145c",
+        "changed_path_count": 0,
+        "reason": "Exact unchanged tip, no incremental files; previously recorded tip bootstrap did not establish complete historical content coverage."
+      },
+      "mplus-spain": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Discovery data only, or an earlier complete content review is missing",
+        "signal_status": "UNCHANGED_SKIP",
+        "previous_sha": "6dfbe0d55904f4821b21ace94b803d8ca7f63713",
+        "current_sha": "6dfbe0d55904f4821b21ace94b803d8ca7f63713",
+        "changed_path_count": 0,
+        "reason": "Exact unchanged tip, no incremental files; previously recorded tip bootstrap did not establish complete historical content coverage."
+      },
+      "satdigitalne-sat-picons": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "Catalogue and 20 exact XZ payload SHA-256 verified; archive artwork/members not searched under this acquisition scope.",
+        "signal_status": "INITIAL_BASELINE_REVIEW_REQUIRED",
+        "previous_sha": null,
+        "current_sha": "3c8a7d02eb716da8d4f493250f3bc1d5c4500d27875862ce503904c5ebb95233",
+        "changed_path_count": 20,
+        "archive_digests_verified": 20,
+        "archive_bytes_verified": 114723600,
+        "archive_names_seen": 122
+      },
+      "gioppygio-sat-snp": {
+        "coverage_status": "REVIEW",
+        "coverage_reason": "22 live canonical SNP ZIPs in HTML and HEAD compared. Member bodies and candidate identities not established.",
+        "signal_status": "INITIAL_BASELINE_REVIEW_REQUIRED",
+        "previous_sha": null,
+        "current_sha": "cff618fdf0452b01e1864b055ad1b42dfee8d106d14c79ecef8edcfc8ee65f7d",
+        "changed_path_count": 22
+      },
+      "linuxsat-e2-picons-forum": {
+        "coverage_status": "BLOCKED",
+        "coverage_reason": "Guest Cloud Browser public posts and authorized Azzurra originals are accessible. Original attachments required for additional threads fall outside the existing acquisition permission. No access attempt on deleted posts.",
+        "signal_status": "INITIAL_BASELINE_REVIEW_REQUIRED",
+        "previous_sha": null,
+        "current_sha": "39494ec5eac8f2dd58ded18277161a0aa17e24d97f2b69a11eb85c8167586a23",
+        "changed_path_count": 19,
+        "rss_items_seen": 20,
+        "payload_sha256": "0958186362deaf5604ecac0185dbd8f0f7b552ac13f5366a97ed0fb3074056da"
+      }
+    },
+    "linuxsat": {
+      "acquisition": "Native Cloud Browser / downloadMedia, public guest only",
+      "window_start": "2026-11-24T07:52:00+00:00",
+      "interval_is_not_a_complete_source_checkpoint": true,
+      "threads": {
+        "157954": {
+          "public_new_posts": [
+            972934,
+            974245,
+            974286,
+            974975,
+            975468
+          ],
+          "attachments": [
+            {
+              "post": 975468,
+              "attachment": 258560,
+              "name": "1_0_1_3F8_10E1_217C_5A0000_0_0_0.png",
+              "bytes": 23721,
+              "sha256": "e84e48694bfeba5274f391fbe250d13444745090d659a5d47c9d8f6172d348a1"
+            },
+            {
+              "post": 972934,
+              "attachment": 256462,
+              "name": "1_0_1F_C80_3A2_110_EEEE0000_0_0_0.png",
+              "bytes": 8665,
+              "sha256": "8cc07f8c8c4d666b0da0a7b1e8b165ca1a9eb519b9372300076f7ceee6281b82"
+            },
+            {
+              "post": 972934,
+              "attachment": 256463,
+              "name": "1_0_1F_C80_3A2_110_5A0000_0_0_0.png",
+              "bytes": 8665,
+              "sha256": "8cc07f8c8c4d666b0da0a7b1e8b165ca1a9eb519b9372300076f7ceee6281b82"
+            },
+            {
+              "post": 974245,
+              "attachment": 257558,
+              "name": "1_0_16_1C08_384_110_EEEE0000_0_0_0.png",
+              "bytes": 19563,
+              "sha256": "5076dd07fd95dea4dafa7b2e005212fd46ec093def7221fb1affe25257f40eb9"
+            },
+            {
+              "post": 974245,
+              "attachment": 257559,
+              "name": "1_0_16_1C08_384_110_5A0000_0_0_0.png",
+              "bytes": 19563,
+              "sha256": "5076dd07fd95dea4dafa7b2e005212fd46ec093def7221fb1affe25257f40eb9"
+            },
+            {
+              "post": 974286,
+              "attachment": 257695,
+              "name": "1_0_1_12C9_48E1_217C_5A0000_0_0_0.png",
+              "bytes": 18712,
+              "sha256": "dbb0b9d2b5f975735a4455c04521b4d18411886fed8086fca51316e1fb9aa2be"
+            },
+            {
+              "post": 974975,
+              "attachment": 258187,
+              "name": "1_0_19_7E2_20E1_217C_5A0000_0_0_0.png",
+              "bytes": 4253,
+              "sha256": "c5e231a6829d2b767a3709979d924f3c6e100706e43ac573283de7a2f648f3c4"
+            },
+            {
+              "post": 974975,
+              "attachment": 258183,
+              "name": "CR1 COMMUNICATIONS.png",
+              "bytes": 29768,
+              "sha256": "068358b25c80e4f77798b253cd7a8b8c17c742d7656b7ea48e2b6cfaf0cb56b2"
+            },
+            {
+              "post": 974975,
+              "attachment": 258184,
+              "name": "1_0_1_7D2_20E1_217C_5A0000_0_0_0.png",
+              "bytes": 23721,
+              "sha256": "e84e48694bfeba5274f391fbe250d13444745090d659a5d47c9d8f6172d348a1"
+            },
+            {
+              "post": 974975,
+              "attachment": 258186,
+              "name": "1_0_1_7E4_20E1_217C_5A0000_0_0_0.png",
+              "bytes": 17203,
+              "sha256": "c5fb84f6c83e99d134eed86a649e45a585b9f7dc869da2ed1a36e47ce8937b26"
+            },
+            {
+              "post": 974975,
+              "attachment": 258185,
+              "name": "1_0_1_7E1_20E1_217C_5A0000_0_0_0.png",
+              "bytes": 20657,
+              "sha256": "97849a185c36f3378a8441c560a570ef4cb10b4bc6b2f15b1a9692f3b691daa9"
+            }
+          ]
+        },
+        "149759": {
+          "pages": [
+            206,
+            207,
+            208,
+            209
+          ],
+          "readable_in_window": 44,
+          "removed_by_moderator": [
+            973036,
+            973083,
+            973571,
+            974184,
+            974302
+          ],
+          "last_public_post": 975426,
+          "leads": [
+            {
+              "post": 973940,
+              "finding": "Belle Amie 23.5E"
+            },
+            {
+              "post": 973949,
+              "finding": "thmanyah, Badr 8 26E"
+            },
+            {
+              "post": 974766,
+              "finding": "Canal 24 Horas 19.2E, ref 1_0_1_759B_422_1_C00000_0_0_0"
+            },
+            {
+              "post": 974849,
+              "finding": "19.2E, 12168 V"
+            },
+            {
+              "post": 975162,
+              "finding": "Canal+ 1 HD Polska, Hotbird 10719 V"
+            },
+            {
+              "post": 975368,
+              "finding": "Film Mania, Hotbird 13E"
+            },
+            {
+              "post": 975426,
+              "finding": "oktus, ref 1_0_19_2015_430_1_C00000_0_0_0"
+            }
+          ],
+          "attachment_scope": "Reviewed visible posts and attachment names. Original downloads outside thread 157954 are not within the existing acquisition approval."
+        },
+        "133603": {
+          "last_public_post": 973855,
+          "author": "oktus / ZET 71",
+          "new_sat_archives_listed": [
+            257258,
+            257259,
+            257260,
+            257261
+          ],
+          "attachment_scope": "Bodies and archive names read, not downloaded outside existing approval."
+        },
+        "164262": {
+          "public_post": 973035,
+          "finding": "Amos 220x132 request without a supplied picon"
+        },
+        "85691": {
+          "last_public_post": 970860,
+          "finding": "stefanbenno6 collection last public update 2026-11-15, no new download"
+        },
+        "131690": {
+          "last_public_post": 969936,
+          "finding": "Nephilim latest visible post 2026-11-12, IPTV, outside SAT scope"
+        },
+        "160399": {
+          "last_public_post": 967806,
+          "finding": "Shabah Net latest visible post 2026-11-03, no new download"
+        },
+        "151995": {
+          "last_public_post": 967629,
+          "finding": "GioppyGio latest visible post 2026-11-02, direct catalogue is the same origin"
+        },
+        "158128": {
+          "finding": "Azzurra IPTV topic excluded by declared SAT-only scope; not counted as inspected content"
+        }
+      },
+      "unique_png_sha256": 8,
+      "assessment": "All eleven original 220x132 RGBA PNGs decoded and CRC-checked. Three duplicate pairs. Attachment 258560 for Piemonte and 258184 for Lombardia have identical bytes; inspect identity before reuse. No license clearance, no publication. Only original Azzurra thread 157954 downloads were attempted."
+    },
+    "primary_sources": {
+      "vhannibal-motor": {
+        "url": "https://www.vhannibal.net/download_setting.php?id=5&action=download",
+        "size": 294994,
+        "sha256": "e375620a63972518577088c3ac6b53aab480a296bc946b73fb2f973b2d53a335",
+        "lamedb_sha256": "ab7b1115c67644d8213575f0709643459ddcb49bb0dc918f4d069e554ae1e7cd",
+        "lamedb_lines": 40767,
+        "findings": [
+          "LOVE NATURE",
+          "Love Nature HD",
+          "Film Mania",
+          "Love Nature",
+          "thmanyah.1 SD",
+          "p:thmanyah",
+          "thmanyah.2 SD",
+          "p:thmanyah",
+          "thmanyah.1",
+          "p:thmanyah",
+          "thmanyah.2",
+          "p:thmanyah",
+          "thmanyah.3",
+          "p:thmanyah",
+          "thmanyah.4",
+          "p:thmanyah,c:050007",
+          "thmanyah.5",
+          "p:thmanyah",
+          "thmanyah.6",
+          "p:thmanyah",
+          "thmanyah.7",
+          "p:thmanyah",
+          "thmanyah.8",
+          "p:thmanyah",
+          "thmanyah 4K",
+          "p:thmanyah",
+          "thmanyah.1",
+          "thmanyah.2"
+        ]
+      },
+      "kingofsat-hotbird": {
+        "url": "https://en.kingofsat.net/pos-13.0E",
+        "size": 1818504,
+        "sha256": "8f7653b4900ef4b3be6d4a875e29a1dc47839044a417871682ea22a64db66bf4",
+        "matched": [
+          "Canal+ 1 HD",
+          "Love Nature",
+          "Glorious TV"
+        ]
+      },
+      "lyngsat-hotbird": {
+        "url": "https://www.lyngsat.com/Hotbird-13F-13G.html",
+        "size": 628316,
+        "sha256": "65cc6a9596b6d6a02c5c2a62dbd9c8cbd78608e046bd9851b71d603615e76c3e",
+        "matched": [
+          "Love Nature",
+          "Glorious Times TV"
+        ]
+      }
+    },
+    "primary_scope": "Read actual current Vhannibal Motor lamedb and the Hotbird frequency tables; corroboration is targeted, not a complete scan of all orbital positions or independent operator/licensing evidence."
+  }
 }
