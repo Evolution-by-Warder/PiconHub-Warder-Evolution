@@ -164,6 +164,9 @@ SAT_FAMILIES = ("channel-transparent", "channel-white", "channel-black")
 SAT_PNG = re.compile(r"1_0_[0-9A-F]+(?:_[0-9A-F]+){7}\.png")
 
 
+LEGACY_235E_PNG = re.compile(r"4115_0_2_(?:[0-9A-F]+_){3}EB0000(?:_[0-9A-F]+){3}\.png")
+
+
 def sat_inventory(package, package_dir, max_bytes=20*1024*1024):
     """Read the actual pinned ZIP; a member list or a ZIP checksum alone is insufficient."""
     digest = package["sha256"]
@@ -188,7 +191,8 @@ def sat_inventory(package, package_dir, max_bytes=20*1024*1024):
                     or sum(m.file_size for m in members) > 128 * 1024 * 1024):
                 raise ValueError("invalid SAT archive inventory")
             for m in members:
-                if (not SAT_PNG.fullmatch(m.filename) or m.filename in files
+                legacy = package.get("selector_id") == "235E" and LEGACY_235E_PNG.fullmatch(m.filename)
+                if ((not SAT_PNG.fullmatch(m.filename) and not legacy) or m.filename in files
                         or m.external_attr >> 28 == 0xA or not 0 < m.file_size <= 2 * 1024 * 1024):
                     raise ValueError("invalid SAT PNG member: " + m.filename)
                 data = archive.read(m)  # checks the member CRC
