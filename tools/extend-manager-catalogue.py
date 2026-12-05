@@ -135,8 +135,9 @@ def production_projection(document, baseline):
     key = "selector_catalog"
     def legacy(view):
         return {k:v for k,v in view.items() if k not in (key, "generated_from", "release_assets")}
-    if "builtin_release_updates" in baseline:
-        envelope["builtin_release_updates"] = baseline["builtin_release_updates"]
+    for field in ("builtin_release_updates", "recent_black"):
+        if field in baseline:
+            envelope[field] = baseline[field]
     if legacy(envelope) != legacy(baseline):
         raise ValueError("legacy delivery differs from the pinned live catalogue")
     provenance = envelope["generated_from"]
@@ -228,6 +229,7 @@ def verify_sat_changes(sid, selector, before, after, approval, package_dir, max_
                     or any(not isinstance(h, str) or not re.fullmatch(r"[a-f0-9]{64}", h)
                            for h in styles.values())):
                 raise ValueError("incomplete approved SAT styles: " + name)
+    changed = set()
     for size in SAT_SIZES:
         for family in SAT_FAMILIES:
             key = (sid, family, size)
@@ -247,6 +249,8 @@ def verify_sat_changes(sid, selector, before, after, approval, package_dir, max_
             if {n:h for n,h in old.items() if n not in approval} != {
                     n:h for n,h in inventory.items() if n not in approval}:
                 raise ValueError("unapproved SAT PNG addition, replacement or removal")
+            changed.update(n for n in approval if old.get(n) != inventory[n])
+    return changed
 
 
 def release_asset_plan(envelope, baseline, package_dir, approvals=None):
@@ -270,12 +274,16 @@ def release_asset_plan(envelope, baseline, package_dir, approvals=None):
         raise ValueError("duplicate incoming package binding")
     selectors = {r["id"]:r for r in envelope[extension]["selectors"]}
     approvals = {} if approvals is None else approvals
+    recent = {}
     for sid, approved in approvals.items():
         if sid not in selectors or selectors[sid]["kind"] not in ("sat-tv", "sat-radio"):
             raise ValueError("approval has no matching SAT selector")
         if sid in raw_ids:
             raise ValueError("installed receivers cannot bind a Release URL to this RAW selector: " + sid)
-        verify_sat_changes(sid, selectors[sid], prior_keys, after, approved, package_dir)
+        changed = verify_sat_changes(sid, selectors[sid], prior_keys, after, approved, package_dir)
+        key = (sid, "channel-black", "220x132")
+        for name in sorted(changed):
+            recent.setdefault(name, (after.get(key) or prior_keys[key], approved[name]["220x132"]["channel-black"]))
     provenance = envelope["generated_from"]
     ref = provenance["ref"]  # validated by production_projection
     repo = provenance["repository"]
@@ -324,8 +332,20 @@ def release_asset_plan(envelope, baseline, package_dir, approvals=None):
                                          bytes=size, sha256=digest))
     # No release is necessary for an empty list. This is a staging plan,
     # not a catalogue and not a production input for existing clients.
-    return dict(repository=repo, source_commit=ref, release_tag="picon-data-"+ref, make_latest="false",
+    plan = dict(repository=repo, source_commit=ref, release_tag="picon-data-"+ref, make_latest="false",
                 assets=[jobs[digest] for digest in sorted(jobs)], packages=bindings)
+    if recent:
+        known_urls = {p["sha256"]:p["url"] for p in prior}
+        plan["recent_black"] = []
+        for name in sorted(recent)[:6]:
+            package, digest = recent[name]
+            asset = package["sha256"]
+            path = package_dir / (asset + ".zip")
+            if not path.exists():
+                path = package_dir / package["filename"]
+            url = known_urls.get(asset) or RELEASE_ROOT + ref + "/" + asset + ".zip"
+            plan["recent_black"].append(black_locator(path,name,[(url,package["bytes"])],digest))
+    return plan
 
 
 def _key(package):
@@ -358,7 +378,8 @@ def verified_release_urls(plan, read_json=None, verify_download=None):
     if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", str(latest.get("tag_name", ""))):
         raise ValueError("Latest no longer points at a PiconHub software release")
     release = read_json(root + "/releases/tags/" + tag)
-    if release.get("immutable") is not True or release.get("draft") is not False or release.get("tag_name") != tag:
+    if (release.get("immutable") is not True or release.get("draft") is not False
+            or release.get("prerelease") or release.get("tag_name") != tag):
         raise ValueError("picon data Release is not public and immutable")
     ref = read_json(root + "/git/ref/tags/" + tag)["object"]
     # Accommodate lightweight and explicitly resolved annotated tags.
@@ -405,7 +426,11 @@ def release_projection(envelope, baseline, plan, urls):
         packages[_key(package)] = dict({k:v for k,v in package.items() if k != "parts"}, url=url)
     if packages:
         result["release_assets"] = dict(schema=1, selectors=list(selectors.values()), packages=list(packages.values()))
-    return result
+    recent = plan.get("recent_black", [])
+    verified = {p["url"] for p in packages.values()}
+    if any(part["url"] not in verified for row in recent for part in row["spans"]):
+        raise ValueError("unverified recent BLACK Release asset")
+    return project_recent(result,recent)
 
 
 # Built-in selectors keep the RAW manifest as the fallback for older receivers.
@@ -419,6 +444,77 @@ MAX_BUILTIN_BYTES = 128 * 1024 * 1024
 
 def builtin_part_name(digest, index):
     return "%s.zip.part%02d" % (digest, index)
+
+
+def black_locator(path, name, chunks, digest):
+    """Derive a small locator for the exact existing BLACK ZIP member, never render a new PNG."""
+    with path.open("rb") as stream, zipfile.ZipFile(stream) as archive:
+        info = archive.getinfo(name)
+        if (info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                or not 0 < info.file_size <= 512*1024 or not 0 < info.compress_size <= 544*1024):
+            raise ValueError("unsupported recent BLACK PNG")
+        data = archive.read(info)
+        if (hashlib.sha256(data).hexdigest() != digest
+                or data[:24] != struct.pack(">8sI4sII", b"\x89PNG\r\n\x1a\n", 13, b"IHDR", 220, 132)):
+            raise ValueError("incorrect recent BLACK PNG")
+        stream.seek(info.header_offset)
+        local = stream.read(30)
+        if local[:4] != b"PK\x03\x04":
+            raise ValueError("invalid BLACK ZIP local header")
+        start = info.header_offset + 30 + sum(struct.unpack_from("<HH", local, 26))
+    end = start + info.compress_size
+    offset = 0
+    spans = []
+    for url, size in chunks:
+        lo, hi = max(start, offset), min(end, offset + size)
+        if lo < hi:
+            spans.append(dict(url=url, start=lo-offset, length=hi-lo, total=size))
+        offset += size
+    if offset != path.stat().st_size or not 1 <= len(spans) <= 2 or sum(p["length"] for p in spans) != info.compress_size:
+        raise ValueError("incorrect recent BLACK ZIP layout")
+    return dict(name=name, sha256=digest, bytes=len(data), method=info.compress_type, spans=spans)
+
+
+def project_recent(document, changes):
+    if not changes:
+        return document
+    prior = document.get("recent_black", {})
+    if prior and prior.get("schema") != 1:
+        raise ValueError("unknown recent BLACK projection")
+    items = {}
+    for row in changes + prior.get("items", []):
+        items.setdefault(row["name"], row)
+    return dict(document, recent_black=dict(schema=1, items=list(items.values())[:6]))
+
+
+def builtin_black_chunks(base, package, update):
+    if update:
+        return [(RELEASE_ROOT+update["ref"]+"/"+builtin_part_name(update["sha256"], i), part["bytes"])
+                for i, part in enumerate(update["parts"])]
+    sizes = {p["filename"]: p["bytes"] for p in base["parts"]}
+    return [(url, sizes[url.rsplit("/", 1)[-1]]) for url in package["parts"]]
+
+
+def validate_builtin_recent(recent, baseline, request, updates):
+    base = {_key(p):p for p in baseline["packages"]}
+    effective = {_key(p):p for p in baseline.get("builtin_release_updates",{}).get("packages",[]) + updates}
+    approved = {}
+    for selector in request["selectors"]:
+        key = (selector["selector_id"], "channel-black", "220x132")
+        for name, variants in selector["approved_pngs"].items():
+            approved.setdefault(name, []).append((variants["220x132"]["channel-black"], key))
+    if not isinstance(recent,list) or len(recent)>6 or len({r["name"] for r in recent}) != len(recent):
+        raise ValueError("invalid built-in recent BLACK receipt")
+    for row in recent:
+        spans = row["spans"]
+        allowed = [builtin_black_chunks(baseline,base[key],effective.get(key))
+                   for digest,key in approved.get(row["name"],[]) if digest == row["sha256"]]
+        if (row["method"] not in (0,8) or not 33 <= row["bytes"] <= 512*1024
+                or not 1 <= len(spans) <= 2 or sum(p["length"] for p in spans) > 544*1024
+                or any(not 0 <= p["start"] < p["start"]+p["length"] <= p["total"] for p in spans)
+                or not any(any(parts[i:i+len(spans)] == [(p["url"],p["total"]) for p in spans]
+                               for i in range(len(parts))) for parts in allowed)):
+            raise ValueError("recent BLACK receipt differs from approved production packages")
 
 
 def retrieve(url, size, digest):
@@ -478,7 +574,7 @@ def probe_builtin(baseline, request, ref, folder):
                  sha256=p["sha256"],bytes=p["bytes"],ref=ref,parts=split_builtin(path,p["sha256"],folder))]
 
 
-def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve):
+def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve, recent=None):
     """Apply approved PNG deltas to verified, effective packages. Return receipt rows."""
     if not re.fullmatch("[0-9a-f]{40}",ref):
         raise ValueError("full data commit required")
@@ -535,7 +631,7 @@ def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve)
         if hashlib.sha256(data).hexdigest()!=digest:
             raise ValueError("incorrect approved PNG "+reference)
         return data
-    updates=[];seen=set()
+    updates=[];seen=set(); candidates={}
     for entry in request["selectors"]:
         sid=entry["selector_id"]
         if sid in seen or entry.get("state")!="READY" or not re.fullmatch(r"[0-9]+[EW](?:_[AB])?",sid):
@@ -576,7 +672,18 @@ def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve)
                 parts=split_builtin(path,digest,folder)
                 updates.append(dict(selector_id=sid,family=family,resolution=size,base_sha256=p["sha256"],
                                     sha256=digest,bytes=length,ref=ref,parts=parts))
-        verify_sat_changes(sid,dict(kind=kind,position=position),previous,current,approved,folder,MAX_BUILTIN_BYTES)
+        changed = verify_sat_changes(sid,dict(kind=kind,position=position),previous,current,approved,folder,MAX_BUILTIN_BYTES)
+        if recent is not None and changed:
+            key = (sid, "channel-black", "220x132")
+            final = current.get(key, previous[key])
+            update = next((row for row in updates if _key(row)==key), overrides.get(key))
+            for name in sorted(changed):
+                candidates.setdefault(name, (folder/final["filename"], base[key], update,
+                                              approved[name]["220x132"]["channel-black"]))
+    if recent is not None:
+        for name in sorted(candidates)[:6]:
+            path, package, update, digest = candidates[name]
+            recent.append(black_locator(path, name, builtin_black_chunks(baseline,package,update), digest))
     return updates
 
 
@@ -596,7 +703,7 @@ def api(path, method="GET", body=None):
     return json.loads(subprocess.check_output(cmd,input=payload))
 
 
-def deliver_builtin(rows, folder, ref, draft_only=False, request_api=api, upload=None, readback=None):
+def deliver_builtin(rows, folder, ref, draft_only=False, request_api=api, upload=None, readback=None, recent=None):
     """Retry a matching draft without clobbering. Activate only after an immutable read-back."""
     if not rows:
         return
@@ -613,7 +720,10 @@ def deliver_builtin(rows, folder, ref, draft_only=False, request_api=api, upload
             batch=request_api(path+"?per_page=100&page="+str(page));result.extend(batch)
             if len(batch)<100:return result
             page+=1
-    receipt=json.dumps({"schema":1,"updates":rows},sort_keys=True,separators=(",",":"))
+    body = {"schema":1,"updates":rows}
+    if recent and not draft_only:
+        body["recent_black"] = recent
+    receipt=json.dumps(body,sort_keys=True,separators=(",",":"))
     if len(receipt.encode())>120000:
         raise ValueError("data batch exceeds release receipt size")
     matches=[r for r in pages("releases") if r["tag_name"]==tag]
@@ -696,16 +806,19 @@ def validate_builtin_receipt(rows, baseline, request, ref):
         seen.add(key)
 
 
-def verify_published_builtin(rows, ref):
+def verify_published_builtin(rows, ref, recent=None):
     tag="picon-data-"+ref
     release=public_api("releases/tags/"+tag)
     target=public_api("git/ref/tags/"+tag)["object"]
     latest=public_api("releases/latest")
-    if (release.get("immutable") is not True or release["draft"] or release["tag_name"]!=tag
+    if (release.get("immutable") is not True or release["draft"] or release["prerelease"] or release["tag_name"]!=tag
             or target["type"]!="commit" or target["sha"]!=ref
             or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",latest["tag_name"])):
         raise ValueError("unverified public data Release")
-    if json.loads(release["body"])!={"schema":1,"updates":rows}:
+    body = {"schema":1,"updates":rows}
+    if recent:
+        body["recent_black"] = recent
+    if json.loads(release["body"])!=body:
         raise ValueError("public receipt mismatch")
     expected={builtin_part_name(row["sha256"],part["index"]):part for row in rows for part in row["parts"]}
     seen=set()
@@ -764,11 +877,15 @@ def builtin_main(argv):
     if args.action=="stage":
         spec=importlib.util.spec_from_file_location("materializer",args.materializer)
         materializer=importlib.util.module_from_spec(spec);spec.loader.exec_module(materializer)
+        recent = []
         if "probe_package" in request:
             rows=probe_builtin(baseline,request,args.ref,folder)
         else:
-            rows=prepare_builtin(baseline,request,args.ref,folder,materializer.write_zip)
+            rows=prepare_builtin(baseline,request,args.ref,folder,materializer.write_zip,
+                                 recent=recent if request["operation"]=="publish" else None)
         (folder/"updates.json").write_text(json.dumps(rows,sort_keys=True))
+        if recent:
+            (folder/"recent-black.json").write_text(json.dumps(recent,sort_keys=True))
     else:
         if args.action=="project":
             from urllib.request import urlopen
@@ -776,17 +893,20 @@ def builtin_main(argv):
                          "/reports/sat-manager/publication-request.json",timeout=30) as resp:
                 if resp.read()!=args.request.read_bytes():raise ValueError("request differs from release commit")
             rel=public_api("releases/tags/picon-data-"+args.ref)
-            rows=json.loads(rel["body"])["updates"]
+            receipt=json.loads(rel["body"])
+            rows=receipt["updates"]
+            recent=receipt.get("recent_black",[])
             if not rows or any(row["ref"]!=args.ref for row in rows):
                 raise ValueError("invalid published receipt")
             validate_builtin_receipt(rows, baseline, request, args.ref)
+            validate_builtin_recent(recent, baseline, request, rows)
             if public_api("compare/"+args.ref+"...main?per_page=1")["merge_base_commit"]["sha"]!=args.ref:
                 raise ValueError("data request is outside protected main history")
             # Never project a draft, partial upload or unchecked response.
             if rows:
-                verify_published_builtin(rows,args.ref)
+                verify_published_builtin(rows,args.ref,recent)
             folder.mkdir(parents=True,exist_ok=True)
-            document=builtin_projection(baseline,rows)
+            document=project_recent(builtin_projection(baseline,rows),recent)
             encoded=(json.dumps(document,ensure_ascii=False,indent=2)+"\n").encode()
             if len(encoded)>4*1024*1024:raise ValueError("manifest exceeds common receiver limit")
             (folder/"manifest.json").write_bytes(encoded if rows else raw)
@@ -801,7 +921,11 @@ def builtin_main(argv):
                     or os.environ.get("GITHUB_REF_PROTECTED")!="true" or os.environ.get("GITHUB_SHA")!=args.ref):
                 raise ValueError("trusted protected data workflow required")
             rows=json.loads((folder/"updates.json").read_bytes())
-            deliver_builtin(rows,folder,args.ref,draft_only=args.action=="draft")
+            recent_path=folder/"recent-black.json"
+            recent=json.loads(recent_path.read_bytes()) if recent_path.exists() else None
+            if recent:
+                validate_builtin_recent(recent,baseline,request,rows)
+            deliver_builtin(rows,folder,args.ref,draft_only=args.action=="draft",recent=recent)
 
 
 def main():

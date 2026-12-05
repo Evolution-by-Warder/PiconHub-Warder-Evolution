@@ -171,6 +171,8 @@ class SatUpdate(unittest.TestCase):
         output = exporter.release_projection(self.envelope(),self.base,plan,by_digest)
         self.assertEqual(self.base,base_copy)
         self.assertEqual(len(output["release_assets"]["packages"]),9)
+        self.assertEqual([row["name"] for row in output["recent_black"]["items"]], [self.name,self.added])
+        self.assertTrue(all(row["spans"][0]["url"].endswith(".zip") for row in output["recent_black"]["items"]))
         self.assertEqual(len(self.plan(output)["assets"]),0)
         self.assertEqual(exporter.release_projection(self.envelope(),output,self.plan(output),{}),output)
 
@@ -189,8 +191,12 @@ class SatUpdate(unittest.TestCase):
         self.assertEqual(len(plan["assets"]), 1)
         updated = self.incoming[0]
         self.assertNotEqual(updated["sha256"], old["sha256"])
+        black = next(p for p in self.base["release_assets"]["packages"] if
+                     (p["resolution"], p["family"]) == ("220x132", "channel-black"))
         output = exporter.release_projection(self.envelope(), self.base, plan,
                                               {updated["sha256"]:self.url(updated, "2")})
+        self.assertEqual(output["recent_black"]["items"][0]["name"], self.name)
+        self.assertEqual(output["recent_black"]["items"][0]["spans"][0]["url"], black["url"])
         self.assertEqual([p for p in self.base["release_assets"]["packages"] if p != old],
                          [p for p in output["release_assets"]["packages"] if p["sha256"] != updated["sha256"]])
         self.assertEqual(hashlib.sha256((self.folder / old["filename"]).read_bytes()).hexdigest(), old["sha256"])
