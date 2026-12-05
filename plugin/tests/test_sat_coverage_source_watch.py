@@ -64,5 +64,45 @@ class CoverageTest(unittest.TestCase):
                         prior={"content_checkpoint": {"reviewed_until": "2026-12-01T14:00:00+00:00"}})
 
 
+    def test_registered_recurring_source_requires_receipt_and_artwork_is_on_demand(self):
+        def source(sid, cadence):
+            return {"id": sid, "kind": "editorial-content", "cadence": cadence,
+                    "role": "technical" if cadence == "each-cycle" else "artwork-lookup",
+                    "url": "https://example.com/"}
+        config = {"sources": [], "supplemental_sources": [
+            source("satbeams", "each-cycle"), source("commons", "targeted"),
+        ]}
+        state = {"sources": {"satbeams": {}, "commons": {}}}
+        report = watch.scan(config, state)
+        self.assertEqual(report["coverage_counts"]["REVIEW"], 1)
+        self.assertEqual(report["targeted_sources_not_requested"], ["commons"])
+        self.assertFalse(report["complete_content_cycle"])
+        pass_review = dict(result="PASS", previous_sha=None, current_sha="a"*64,
+                           evidence="Full articles opened and reviewed", scope="Last two weeks")
+        blocked = dict(result="BLOCKED", previous_sha=None, current_sha=None,
+                       evidence="Needed artwork denied", scope="Current channel artwork")
+        report = watch.scan(config, state, reviewed={"satbeams": pass_review, "commons": blocked})
+        self.assertEqual(report["coverage_counts"], {"PASS": 1, "SKIP": 0, "BLOCKED": 1, "REVIEW": 0})
+        self.assertFalse(report["safe_to_advance_after_explicit_review"])
+        self.assertEqual(state["sources"], {"satbeams": {}, "commons": {}})
+
+    def test_supplemental_skip_needs_same_verified_inventory_and_scope(self):
+        s = {"id": "test", "kind": "editorial-content"}
+        a = "a"*64
+        proof = dict(result="PASS", previous_sha=a, current_sha=a, evidence="Evidence", scope="scope one")
+        config = {"sources": [s]}
+        state = {"sources": {"test": {"content_review": proof}}}
+        def check(**overrides):
+            report = {"sources": [dict(id="test", status="CONTENT_INVENTORY_SUBMITTED",
+                                       previous_sha=a, current_sha=a)]}
+            return watch.annotate_coverage(config, state, report,
+                                           {"test": {**proof, **overrides}})["sources"][0]["coverage_status"]
+        self.assertEqual(check(), "SKIP")
+        self.assertEqual(check(scope="scope two"), "PASS")
+        self.assertEqual(check(result="REVIEW"), "REVIEW")
+        with self.assertRaisesRegex(ValueError, "observed source revisions"):
+            check(previous_sha="b"*64)
+
+
 if __name__ == "__main__":
     unittest.main()
