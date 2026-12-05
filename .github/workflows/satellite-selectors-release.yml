@@ -210,7 +210,7 @@ jobs:
           catalog=https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/main/assets/warder/downloads/picons/channels/manifest.json
           curl --fail --silent --show-error --proto '=https' "$catalog" -o "$RUNNER_TEMP/base.json"
           curl --fail --silent --show-error --proto '=https' https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/1e1c9f882f268abfb587014e326840e6b1923022/tools/materialize-picon-packages.py -o "$RUNNER_TEMP/materializer.py"
-          echo "0e8cf1b7049085e94a94e26544e782f8224fa0593c7432e948cfc2c0c5b9e970  $RUNNER_TEMP/materializer.py" | sha256sum -c -
+          echo "f94e84498b62cf31de34aede8fbc42f789fec118caf21ccdcc61ef716953f4a5  $RUNNER_TEMP/materializer.py" | sha256sum -c -
           python3 tools/extend-manager-catalogue.py builtin stage --request "$req" --baseline "$RUNNER_TEMP/base.json" --folder "$RUNNER_TEMP/data" --materializer "$RUNNER_TEMP/materializer.py" --ref "$GITHUB_SHA"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "count=$(jq length "$RUNNER_TEMP/data/updates.json")" >> "$GITHUB_OUTPUT"
