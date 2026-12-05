@@ -206,6 +206,11 @@ jobs:
         run: |
           set -euo pipefail
           req=reports/sat-manager/publication-request.json
+          if jq -e '.operation == "expose-reviewed-draft"' "$req" > /dev/null; then
+            echo "mode=expose-reviewed-draft" >> "$GITHUB_OUTPUT"
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           mode=$(jq -er '.operation | select(. == "draft" or . == "publish")' "$req")
           catalog=https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/main/assets/warder/downloads/picons/channels/manifest.json
           curl --fail --silent --show-error --proto '=https' "$catalog" -o "$RUNNER_TEMP/base.json"
@@ -225,3 +230,32 @@ jobs:
           req=reports/sat-manager/publication-request.json
           curl --fail --silent --show-error --proto '=https' https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/main/assets/warder/downloads/picons/channels/manifest.json -o "$RUNNER_TEMP/current.json"
           python3 tools/extend-manager-catalogue.py builtin "$MODE" --request "$req" --baseline "$RUNNER_TEMP/current.json" --folder "$RUNNER_TEMP/data" --ref "$GITHUB_SHA"
+      - name: Expose the approved existing receiver-test draft
+        if: steps.stage.outputs.mode == 'expose-reviewed-draft'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=reports/sat-manager/publication-request.json
+          id=$(jq -er '.release_id | select(. == 470139908)' "$req")
+          ref=2adbbf358c4602b8c1567135bc5ee4c805b98796
+          tag="picon-data-$ref"
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)
+          test "$latest" != "$id"
+          gh api "$endpoint" > "$RUNNER_TEMP/receipt.json"
+          jq -e --arg ref "$ref" --arg tag "$tag" --slurpfile req "$req" '
+            .id == $req[0].release_id and .tag_name == $tag and .target_commitish == $ref and
+            $req[0].source_commit == $ref and
+            ([.assets[] | {id,name,size,digest,state}] | sort_by(.id)) == $req[0].assets and
+            ([$req[0].assets[].id] == [835829231,835829286,835829336]) and
+            ((.body | fromjson).updates | length == 1 and
+             .[0].sha256 == $req[0].archive_sha256 and .[0].selector_id == "90E")
+          ' "$RUNNER_TEMP/receipt.json" > /dev/null
+          if jq -e '.draft' "$RUNNER_TEMP/receipt.json" > /dev/null; then
+            gh api --method PATCH "$endpoint" -F draft=false -F prerelease=true -f make_latest=false > /dev/null
+          fi
+          gh api "$endpoint" | jq -e --arg tag "$tag" '.draft == false and .immutable == true and .prerelease == true and .tag_name == $tag' > /dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$latest"
+          echo "Verified receiver-test Release $id. Existing three assets retained."
