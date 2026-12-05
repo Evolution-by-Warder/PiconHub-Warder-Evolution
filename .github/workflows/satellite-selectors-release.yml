@@ -1,5 +1,8 @@
 name: Picon data and client compatibility
 on:
+  push:
+    branches: [main]
+    paths: ['reports/sat-manager/publication-request.json']
   pull_request:
     paths:
       - '.github/workflows/satellite-selectors-release.yml'
@@ -20,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scope:
+    if: github.event_name != 'push'
     uses: ./.github/workflows/sat-change-scope.yml
   build:
     needs: scope
@@ -84,6 +88,7 @@ jobs:
       - name: Validate the existing source watcher configuration
         run: python plugin/tools/sat_source_watch.py --validate-only
   live-sources:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -182,3 +187,41 @@ jobs:
               for row in pool.map(check, sources):
                   print('::notice::WARDER_HTTP_PROBE '+json.dumps(row,ensure_ascii=True).replace('%','%25'))
           PYPROBE
+  publish-builtin-data:
+    if: github.event_name == 'push' && github.repository_id == '1360985451' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            reports/sat-manager
+      - name: Materialize reviewed PNG differences
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=reports/sat-manager/publication-request.json
+          mode=$(jq -er '.operation | select(. == "draft" or . == "publish")' "$req")
+          catalog=https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/main/assets/warder/downloads/picons/channels/manifest.json
+          curl --fail --silent --show-error --proto '=https' "$catalog" -o "$RUNNER_TEMP/base.json"
+          curl --fail --silent --show-error --proto '=https' https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/1e1c9f882f268abfb587014e326840e6b1923022/tools/materialize-picon-packages.py -o "$RUNNER_TEMP/materializer.py"
+          echo "0e8cf1b7049085e94a94e26544e782f8224fa0593c7432e948cfc2c0c5b9e970  $RUNNER_TEMP/materializer.py" | sha256sum -c -
+          python3 tools/extend-manager-catalogue.py builtin stage --request "$req" --baseline "$RUNNER_TEMP/base.json" --folder "$RUNNER_TEMP/data" --materializer "$RUNNER_TEMP/materializer.py" --ref "$GITHUB_SHA"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq length "$RUNNER_TEMP/data/updates.json")" >> "$GITHUB_OUTPUT"
+      - name: Upload and verify the data receipt
+        if: steps.stage.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.stage.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          req=reports/sat-manager/publication-request.json
+          curl --fail --silent --show-error --proto '=https' https://raw.githubusercontent.com/Evolution-by-Warder/FullHDGlass-Warder-Evolution/main/assets/warder/downloads/picons/channels/manifest.json -o "$RUNNER_TEMP/current.json"
+          python3 tools/extend-manager-catalogue.py builtin "$MODE" --request "$req" --baseline "$RUNNER_TEMP/current.json" --folder "$RUNNER_TEMP/data" --ref "$GITHUB_SHA"

@@ -404,3 +404,9 @@ Obaja klienti zvolili správny nový digest pri rovnakom selektore, overili veľ
 3. Akceptačný prípad pred nasadením: rovnaké ID, nový ZIP nad 20 MiB zostavený z dielov, odmietnutie poškodeného dielu, dostupnosť predošlej verzie a zachovanie softvérového Latest. Starí klienti počas prechodu čítajú posledný RAW stav. Zápis do Release musí vykonať oprávnená existujúca dátová cesta.
 
 Tento checkpoint zaznamenáva dôkaz a návrh na samostatné schválenie. Produkčný manifest má SHA-256 `f19668010148a473a79b7414fac41f2d060faa06c76b20d7cfedbf6054c25460`. Počet publikovaných balíkov v tejto skúške je nula.
+
+## Aktualizácia vstavaného satelitného selektora
+
+Manažér predkladá v dátovom PR na chránený main jedinú aktuálnu požiadavku `reports/sat-manager/publication-request.json`. Obsahuje SHA-256 živého manifestu, operáciu, READY selektory, schválené SHA všetkých deviatich PNG a zdroje pre skutočné rozdiely. Zápis do Releases má iba publikačný job po merge. Pre skúšku prenosu slúži operácia draft s probe_package. Jej výsledok sa nedá projektovať do produkcie.
+
+Pre bežnú aktualizáciu po vydaní kompatibilných čítačiek použije manažér operáciu publish. Po úspešnom jobe spustí z príslušného merge commitu existujúci exportér `tools/extend-manager-catalogue.py builtin project --request REQUEST --baseline MANIFEST --folder OUTPUT --ref MERGE_SHA`. Overí tým nemennú Release, všetky diely a zložený ZIP. Existujúcim autorizovaným pripojením otvorí vo FullHDGlass dátové PR iba pre manifest.json a jeho SHA256SUMS. Pred merge znovu porovná SHA živého manifestu so schváleným základom, po merge overí publikované súbory na RAW. Pri posune základu znova vyhodnotí rozdiely. Návrat obnoví predchádzajúci záznam builtin_release_updates a zodpovedajúci kontrolný súčet rovnakým postupom. Pôvodné RAW balíky aj predchádzajúce Release ostávajú dostupné.

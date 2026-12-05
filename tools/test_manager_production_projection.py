@@ -270,5 +270,21 @@ class SatUpdate(unittest.TestCase):
             self.plan()
 
 
+class BuiltinReceiptTests(unittest.TestCase):
+    def test_receipt_requires_existing_slot_and_ordered_parts(self):
+        ref = "1" * 40
+        base = dict(selector_id="90E", family="channel-black", resolution="220x132", sha256="2"*64)
+        part = dict(index=0, bytes=7, sha256="3"*64)
+        row = dict(base, base_sha256=base["sha256"], sha256="4"*64, bytes=7, ref=ref, parts=[part])
+        manifest = {"packages":[base]}
+        request = {"selectors":[dict(selector_id="90E",state="READY")]}
+        exporter.validate_builtin_receipt([row], manifest, request, ref)
+        for invalid in (dict(row,parts=[dict(part,index=1)]), dict(row,base_sha256="5"*64),
+                        dict(row,selector_id="192E"), dict(row,bytes=8)):
+            with self.assertRaises(ValueError):
+                exporter.validate_builtin_receipt([invalid], manifest, request, ref)
+        with self.assertRaises(ValueError):
+            exporter.validate_builtin_receipt([row,row], manifest, request, ref)
+
 if __name__ == '__main__':
     unittest.main()
