@@ -356,7 +356,7 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
                     current[("DTT_ITALIA", family, size)] = dict(
                         filename=digest + ".zip", bytes=len(payload), sha256=digest,
                         resolution=size, selector_id="DTT_ITALIA", png_count=2)
-            with self.assertRaisesRegex(ValueError, "incorrect"):
+            with self.assertRaisesRegex(ValueError, "missing or changed"):
                 bad = copy.deepcopy(approval)
                 bad[names[0]]["50x30"]["channel-black"] = "0"*64
                 exporter.verify_sat_changes(
