@@ -403,7 +403,8 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
          fetch_package_index=read_package_index, reviewed=None, *, save_checkpoint=lambda: None,
          access_factory=Access, clock=time.time) -> dict:
     report = {"schema": 1, "manager": "Warder SAT Picon Manager",
-              "status": "READ_ONLY_SOURCE_COMPARISON", "no_picon_publication": True, "sources": []}
+              "status": "READ_ONLY_SOURCE_COMPARISON", "no_picon_publication": True,
+        "no_ipk_build": True, "sources": []}
     rules = config.get("scan_engine", {})
     hosts = state.setdefault("scan_engine", {}).setdefault("hosts", {})
     def scan_one(source):

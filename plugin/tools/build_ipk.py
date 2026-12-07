@@ -54,7 +54,8 @@ def revision():
         return "unversioned-development-tree"
 
 
-def build(destination,source_revision=None):
+def package_plan(source_revision=None):
+    """Describe package members without creating an IPK."""
     version=(RUNTIME/"version.txt").read_text().strip()
     runpy.run_path(str(RUNTIME/"warder_update.py"))["version_key"](version)
     metadata=json.loads((ROOT/"project.json").read_text())
@@ -164,8 +165,20 @@ exit 0
             mo=pathlib.Path(temporary)/"translation.mo"
             subprocess.run([sys.executable,str(ROOT/"tools/msgfmt.py"),"-o",str(mo),str(po)],check=True,capture_output=True)
             entries.append((INSTALL_ROOT+"/"+po.relative_to(RUNTIME).with_suffix(".mo").as_posix(),mo.read_bytes(),0o644))
-    data=ar((("debian-binary",b"2.0\n"),("control.tar.gz",archive((("control",control.encode(),0o644),("preinst",preinst.encode(),0o755),("postinst",postinst.encode(),0o755),("prerm",prerm.encode(),0o755),("postrm",postrm.encode(),0o755)))),
-             ("data.tar.gz",archive(entries))))
+    controls=(("control",control.encode(),0o644),("preinst",preinst.encode(),0o755),
+              ("postinst",postinst.encode(),0o755),("prerm",prerm.encode(),0o755),("postrm",postrm.encode(),0o755))
+    return dict(version=version, controls=controls, entries=entries)
+
+
+def build(destination,source_revision=None):
+    from warder_ipk_policy import require_approval
+    require_approval(ROOT.parent, 'PiconHub')
+    if source_revision is not None and source_revision != revision():
+        raise SystemExit('IPK BUILD BLOCKED: source revision must equal the checkout')
+    plan=package_plan(source_revision)
+    version=plan["version"]
+    data=ar((("debian-binary",b"2.0\n"),("control.tar.gz",archive(plan["controls"])),
+             ("data.tar.gz",archive(plan["entries"]))))
     destination=pathlib.Path(destination);destination.mkdir(parents=True,exist_ok=True)
     path=destination/(DOWNLOAD_PREFIX+"_"+version+"_all.ipk");path.write_bytes(data)
     checksum=hashlib.sha256(data).hexdigest()

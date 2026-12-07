@@ -1,3 +1,12 @@
+## SAT manažér je dátová cesta bez IPK
+
+Scan Engine, adaptéry, spracovanie grafík, MASTER V9, ZIPy, katalógy, recent_black,
+registre, checkpointy a dokumentácia nikdy nespúšťajú zostavenie IPK. Rozsah
+kontroly dát a trieda inštalovaného softvéru sa posudzujú nezávisle. Zdrojové,
+dátové a bezpečnostné kontroly ostávajú aktívne. Výstup Scan Engine označuje
+`no_ipk_build: true`, existujúci publikačný mechanizmus dát sa nemení.
+Podrobnosti sú v [záväzných pravidlách](../AGENTS.md).
+
 ## 5. 12. 2026 — Aktuálne pravidlá verejných SAT zdrojov
 
 ## Trvalý adaptívny Scan Engine (7. 12. 2026)
