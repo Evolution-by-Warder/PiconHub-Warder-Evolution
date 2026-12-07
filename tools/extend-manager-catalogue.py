@@ -223,7 +223,7 @@ def verify_sat_changes(sid, selector, before, after, approval, package_dir, max_
         parts = name[:-4].split("_")
         radio = int(parts[2], 16) in (2, 10)
         if terrestrial:
-            if int(parts[6], 16) != 0xEEEE0000:
+            if int(parts[6], 16) not in (0xEEEE0000, 0xEEEE0272):
                 raise ValueError("service namespace does not match DTT Italia: " + name)
         elif int(parts[6], 16) >> 16 != orbit:
             raise ValueError("service namespace does not match the satellite position: " + name)
@@ -655,7 +655,8 @@ def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve,
                 p=base[key]
                 position=entry["orbital_position"]
                 if sid == "DTT_ITALIA":
-                    if position != "dtt" or p.get("orbital_position") != "dtt":
+                    if (position != "dtt" or p.get("warder_key") != "dtt-italia"
+                            or p.get("orbital_position", "dtt") != "dtt"):
                         raise ValueError("incorrect requested DTT Italia")
                 else:
                     orbit_id=re.fullmatch(r"([0-9]+)([EW])(?:_([AB]))?",sid)

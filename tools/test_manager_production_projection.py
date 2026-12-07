@@ -328,7 +328,7 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
         from unittest.mock import patch
 
         names = ("1_0_19_3F5_10E1_217C_EEEE0000_0_0_0.png",
-                 "1_0_19_409_10E1_217C_EEEE0000_0_0_0.png")
+                 "1_0_19_409_10E1_217C_EEEE0272_0_0_0.png")
         sizes = exporter.SAT_SIZES
         families = exporter.SAT_FAMILIES
         with tempfile.TemporaryDirectory() as work:
@@ -366,11 +366,12 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
                 exporter.verify_sat_changes(
                     "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
                     {}, current, approval, folder), set(names))
-            bad_namespace = names[0].replace("EEEE0000", "1040000")
-            with self.assertRaisesRegex(ValueError, "namespace"):
-                exporter.verify_sat_changes(
-                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
-                    {}, current, {bad_namespace: approval[names[0]]}, folder)
+            for namespace in ("1040000", "EEEE0123"):
+                with self.subTest(namespace=namespace), self.assertRaisesRegex(ValueError, "namespace"):
+                    bad_namespace = names[0].replace("EEEE0000", namespace)
+                    exporter.verify_sat_changes(
+                        "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                        {}, current, {bad_namespace: approval[names[0]]}, folder)
             with self.assertRaisesRegex(ValueError, "category"):
                 exporter.verify_sat_changes(
                     "DTT_UNKNOWN", dict(kind="dvb-t", position="dtt"),
@@ -428,7 +429,7 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
                     sha = hashlib.sha256(raw).hexdigest()
                     filename = "dtt-%s-%s.zip" % (size, family)
                     base.append(dict(selector_id=key[0], family=family,
-                                     resolution=size, orbital_position="dtt",
+                                     resolution=size, warder_key="dtt-italia",
                                      filename=filename, sha256=sha, bytes=len(raw),
                                      png_count=1,
                                      parts=[exporter.RAW_ROOT + filename + ".part00"]))
@@ -455,6 +456,13 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
             self.assertEqual({row["selector_id"] for row in updates}, {"DTT_ITALIA"})
             self.assertTrue(all(row["base_sha256"] in {p["sha256"] for p in base}
                                 for row in updates))
+            wrong_base = copy.deepcopy(base)
+            wrong_base[0]["warder_key"] = "dtt-other"
+            with self.assertRaisesRegex(ValueError, "incorrect requested DTT Italia"):
+                exporter.prepare_builtin(
+                    dict(packages=wrong_base, parts=parts), request, "a"*40, folder,
+                    Materializer.write_zip,
+                    fetch=lambda url, length, sha: payloads[url])
             for row in updates:
                 with zipfile.ZipFile(folder / (row["sha256"] + ".zip")) as archive:
                     self.assertEqual(len(archive.namelist()), 3)
