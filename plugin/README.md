@@ -4,7 +4,7 @@ PiconHub poskytuje sťahovanie a správu satelitných piconov, providerov, DAB/D
 
 **Runtime:** `/usr/lib/enigma2/python/Plugins/Extensions/WarderPiconHub/`
 
-**Verzia zdrojov:** 0.1.46. Rozhranie, nastavenia, hodiny a aktualizačné dialógy majú 21 jazykov. Overenie verejného vydania a aktualizačných kanálov sa riadi súbormi `plugin/PRODUCTION.md`, `plugin/update/` a `plugin/TESTOVANIE.md`, ak sú v repozitári dostupné.
+**Aktuálne stabilné vydanie:** [0.1.65](../docs/CURRENT-RELEASE.md). Rozhranie, nastavenia, hodiny a aktualizačné dialógy majú 21 jazykov. Overenie verejného vydania a aktualizačných kanálov sa riadi súbormi `plugin/PRODUCTION.md`, `plugin/update/` a `plugin/TESTOVANIE.md`, ak sú v repozitári dostupné.
 
 ## Ovládanie
 
@@ -18,7 +18,8 @@ PiconHub poskytuje sťahovanie a správu satelitných piconov, providerov, DAB/D
 
 ```sh
 PYTHONPATH=plugin/src python3 -m unittest discover -s plugin/tests -v
-python3 plugin/tools/build_ipk.py --output plugin/build
 ```
+
+IPK sa pre dátové, manažérske ani dokumentačné zmeny nezostavuje. Softvérové vydanie používa existujúci schvaľovací proces podľa [AGENTS.md](../AGENTS.md), nie priamy build z tohto návodu.
 
 Satelitné, DAB a terestriálne picony zostávajú samostatnými katalógmi a ZIP balíkmi. Neprebiehajú žiadne automatické zmeny používateľských súborov mimo potvrdenej akcie.
