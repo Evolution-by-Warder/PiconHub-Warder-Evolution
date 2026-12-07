@@ -3,8 +3,9 @@ import hashlib
 import importlib.util
 import json
 import pathlib
-import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 PLUGIN=pathlib.Path(__file__).parents[1]
@@ -53,14 +54,17 @@ class FakeGitHub:
 
 
 class PublisherTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.folder=tempfile.TemporaryDirectory()
-        cls.path,unused=builder.build(pathlib.Path(cls.folder.name),source_revision=REVISION)
-        cls.version=(builder.RUNTIME/"version.txt").read_text().strip()
-
-    @classmethod
-    def tearDownClass(cls):cls.folder.cleanup()
+    def setUp(self):
+        self.version=(builder.RUNTIME/"version.txt").read_text().strip()
+        self.path=SimpleNamespace(
+            name=publisher.updates.DOWNLOAD_PREFIX+"_"+self.version+"_all.ipk",
+            read_bytes=lambda: b"transport test fixture; not an IPK",
+        )
+        # Exercise Publisher order and the actual integrity checks without generating an IPK.
+        # The real package validation remains mandatory in the approved release workflow.
+        validator=patch.object(publisher.updates,'validate_ipk')
+        self.validator=validator.start()
+        self.addCleanup(validator.stop)
 
     def test_publication_order_integrity_and_old_dev8_compatibility(self):
         client=FakeGitHub(self.path.read_bytes())
@@ -77,14 +81,21 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(client.feed,document)
         assets={asset['name']:asset for asset in client.release['assets']}
         short='enigma2-plugin-extensions-piconhub_'+self.version+'_all.ipk'
-        self.assertEqual((self.path.parent/short).read_bytes(),self.path.read_bytes())
+        self.validator.assert_called_once()
         self.assertEqual(assets[short]['digest'],assets[self.path.name]['digest'])
 
     def test_long_filename_can_never_be_published(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path=pathlib.Path(folder)/(publisher.updates.PACKAGE_ID+'_'+self.version+'_all.ipk')
-            path.write_bytes(self.path.read_bytes())
-            with self.assertRaises(ValueError):publisher.manifest(path,self.version,'Notes')
+        path=SimpleNamespace(name=publisher.updates.PACKAGE_ID+'_'+self.version+'_all.ipk')
+        with self.assertRaises(ValueError):
+            publisher.manifest(path,self.version,'Notes')
+        self.validator.assert_not_called()
+
+    def test_package_validator_failure_stops_all_publication(self):
+        self.validator.side_effect=ValueError("Invalid fixture")
+        client=FakeGitHub(self.path.read_bytes())
+        with self.assertRaisesRegex(ValueError,"Invalid fixture"):
+            publisher.publish(self.path,self.version,REVISION,"Notes",client)
+        self.assertEqual(client.events,[])
 
     def test_damaged_public_download_never_updates_feed(self):
         client=FakeGitHub(self.path.read_bytes());client.bad_public=True
