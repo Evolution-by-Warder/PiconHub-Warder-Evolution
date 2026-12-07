@@ -7,24 +7,31 @@ An --advance requires separately reviewed candidates and explicit execution.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
+import time
+from html.parser import HTMLParser
 import urllib.error
 import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+LINUXSAT_ID = "linuxsat-e2-picons-forum"
 CONFIG = ROOT / "reports/sat-manager/sources.json"
 STATE = ROOT / "reports/sat-manager/source-watch-state.json"
-LINUXSAT_ID = "linuxsat-e2-picons-forum"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
+from sat_access_source_watch import Access, Deferred, https_host, valid_interval
+
 CANDIDATE_EXT = {".png", ".svg", ".tv", ".radio", ".xml", ".csv", ".json", ".txt"}
 
 
@@ -33,22 +40,6 @@ def read_json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Expected object: " + str(path))
     return value
-
-
-def write_checkpoint(path: Path, state: dict) -> None:
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix="." + path.name + "-", delete=False) as out:
-            temp = Path(out.name)
-            json.dump(state, out, indent=2, ensure_ascii=False)
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp, path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
 
 
 def supplemental_sources(config):
@@ -67,8 +58,20 @@ def validate(config: dict, state: dict) -> None:
     if config.get("schema") != 1 or state.get("schema") != 1:
         raise ValueError("Unexpected schema")
     sources = config.get("sources")
-    if not isinstance(sources, list) or len(sources) != 10:
-        raise ValueError("Expected ten curated sources")
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("Expected registered sources")
+    rules = config.get("scan_engine", {})
+    if not isinstance(rules, dict) or any(
+            key in rules and not valid_interval(rules[key])
+            for key in ("default_interval_seconds", "max_inline_gap_seconds",
+                        "slow_response_seconds", "backoff_seconds")):
+        raise ValueError("Invalid shared scan policy")
+    if type(rules.get("retries_per_cycle", 1)) is not int or not 0 <= rules.get("retries_per_cycle", 1) <= 3:
+        raise ValueError("Invalid retry budget")
+    for item in sources + supplemental_sources(config):
+        if any(key in item and not valid_interval(item[key])
+               for key in ("initial_interval_seconds", "server_min_interval_seconds")):
+            raise ValueError("Invalid source pacing: " + item["id"])
     ids = set()
     for item in sources:
         sid = item["id"]
@@ -83,9 +86,6 @@ def validate(config: dict, state: dict) -> None:
             if (sid != "linuxsat-e2-picons-forum" or item.get("url") != RSS_URL
                     or baseline.get("url") != RSS_URL):
                 raise ValueError("Untrusted LinuxSat RSS source: " + sid)
-            minimum = item.get("server_min_interval_seconds", 0)
-            if type(minimum) not in (int, float) or not 0 <= minimum < float("inf"):
-                raise ValueError("Invalid LinuxSat published server minimum")
             old_sha = baseline.get("index_sha256")
             if old_sha is not None and not re.fullmatch(r"[0-9a-f]{64}", old_sha):
                 raise ValueError("Invalid LinuxSat RSS checkpoint")
@@ -139,7 +139,7 @@ def validate(config: dict, state: dict) -> None:
             raise ValueError("Invalid supplemental checkpoint hash: " + sid)
 
 
-def api(path: str) -> dict:
+def api(path: str, access=None) -> dict:
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "Warder-SAT-Picon-Source-Watch/1.0",
@@ -148,33 +148,40 @@ def api(path: str) -> dict:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
         headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request("https://api.github.com" + path, headers=headers)
-    with urllib.request.urlopen(req, timeout=35) as response:
+    url = "https://api.github.com" + path
+    if access is not None and "/branches/" in path:
+        return access.conditional(url, headers, lambda raw: {"commit": {"sha": json.loads(raw)["commit"]["sha"]}},
+                                  key="git_head", limit=4_000_000)
+    req = urllib.request.Request(url, headers=headers)
+    with (urllib.request.urlopen(req, timeout=35) if access is None else access.open(req, timeout=35)) as response:
         raw = response.read(4_000_001)
     if len(raw) > 4_000_000:
         raise RuntimeError("Too large GitHub API response; review manually")
     return json.loads(raw)
 
 
-def branch_head(repo: str, branch: str) -> str:
+def branch_head(repo: str, branch: str, access=None) -> str:
     b = urllib.parse.quote(branch, safe="")
-    response = api("/repos/" + repo + "/branches/" + b)
+    response = api("/repos/" + repo + "/branches/" + b, access)
     head = response["commit"]["sha"]
     if not SHA.fullmatch(head):
         raise ValueError("Invalid source head SHA")
     return head
 
 
-def compare(repo: str, old: str, new: str) -> dict:
-    return api("/repos/" + repo + "/compare/" + old + "..." + new + "?per_page=100")
+def compare(repo: str, old: str, new: str, access=None) -> dict:
+    response = api("/repos/" + repo + "/compare/" + old + "..." + new + "?per_page=100", access)
+    result = {k: response[k] for k in ("status", "ahead_by", "total_commits") if k in response}
+    result["files"] = [{"filename": f["filename"], "status": f.get("status")} for f in response["files"]]
+    return result
 
 
-def read_package_index(repo: str, revision: str) -> bytes:
+def read_package_index(repo: str, revision: str, access=None) -> bytes:
     if repo != "oe-alliance/picons-feed" or not SHA.fullmatch(revision):
         raise ValueError("Untrusted package index identity")
     url = f"https://raw.githubusercontent.com/{repo}/{revision}/Packages"
     req = urllib.request.Request(url, headers={"Accept": "text/plain", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=35) as response:
+    with (urllib.request.urlopen(req, timeout=35) if access is None else access.open(req, timeout=35)) as response:
         if response.geturl() != url or response.status != 200:
             raise ValueError("Unverified package index response")
         raw = response.read(2_000_001)
@@ -244,6 +251,8 @@ def candidate(path: str, source: dict) -> bool:
 INCOMPLETE_COMPARISONS = {
     "SOURCE_ERROR_NO_ADVANCE", "DIVERGED_REVIEW_NO_ADVANCE",
     "COMPARISON_TRUNCATED_REVIEW_NO_ADVANCE", "METADATA_INCOMPLETE_REVIEW_NO_ADVANCE",
+    "SOURCE_PACING_NO_ADVANCE", "SERVER_COOLDOWN_NO_ADVANCE", "SERVER_LIMIT_NO_ADVANCE",
+    "SERVER_UNAVAILABLE_NO_ADVANCE",
 }
 
 
@@ -269,6 +278,10 @@ def forum_review(baseline, answer):
     start, end = (datetime.fromisoformat(answer[k]) for k in ("reviewed_from", "reviewed_until"))
     if start.utcoffset() is None or end.utcoffset() is None or start >= end:
         raise ValueError("LinuxSat review requires an ordered, timezone-aware interval")
+    if (answer["result"] == "PASS" and
+            baseline.get("initial_audit", {}).get("status") == "INCOMPLETE" and
+            answer.get("initial_audit_complete") is not True):
+        raise ValueError("LinuxSat initial audit must be explicitly complete, not just inventoried")
     old = baseline.get("content_checkpoint")
     if old and start != datetime.fromisoformat(old["reviewed_until"]):
         raise ValueError("LinuxSat review must start at the last complete content checkpoint")
@@ -291,7 +304,9 @@ def annotate_coverage(config, state, report, reviewed=None):
         row["signal_status"] = row["status"]
         if kind == "editorial-content":
             answer = reviewed.get(sid)
-            if answer is None:
+            if answer is None and row["status"] in INCOMPLETE_COMPARISONS:
+                result, reason = "BLOCKED", "Discovery transport is incomplete; no reviewed content receipt"
+            elif answer is None:
                 result, reason = "REVIEW", "No current reviewed content inventory for this registered source"
             else:
                 answer = content_review(row, answer)
@@ -304,8 +319,6 @@ def annotate_coverage(config, state, report, reviewed=None):
                     result, reason = "SKIP", "Complete prior content review matches this exact inventory and scope"
                 else:
                     result, reason = answer["result"], answer["scope"]
-        elif kind == "rss-forum" and row["status"].startswith("LINUXSAT_"):
-            result, reason = "BLOCKED", "Forum request deferred; resume from the recorded cursor"
         elif kind == "rss-forum" and sid in reviewed:
             answer = content_review(row, reviewed[sid])
             forum_review(baseline, answer)
@@ -320,7 +333,9 @@ def annotate_coverage(config, state, report, reviewed=None):
             result, reason = answer["result"], answer["scope"]
         elif kind == "rss-forum":
             result, reason = "BLOCKED", "Public post bodies and permitted attachments require the existing Cloud Browser"
-        elif (kind in ("git", "package-index")
+        elif ((kind in ("git", "package-index") or
+               (kind in ("http-index", "site-index") and row["status"] == "UNCHANGED_SKIP"
+                and re.fullmatch(r"[a-f0-9]{64}", str(row["current_sha"]))))
               and row["current_sha"] == row["previous_sha"]
               and prior.get("result") == "PASS" and prior.get("current_sha") == row["current_sha"]
               and isinstance(prior.get("evidence"), str) and prior["evidence"].strip()
@@ -337,122 +352,291 @@ def annotate_coverage(config, state, report, reviewed=None):
     return report
 
 
-def scan_linuxsat(source, entry, save_checkpoint, make_policy=None):
-    from linuxsat_source_watch import AccessPolicy, LinuxSatDeferred, scan_source
+class PublicIndex(HTMLParser):
+    """Only stable public navigation signals, never a content-review receipt."""
+    def __init__(self, base):
+        super().__init__()
+        self.base, self.links, self.href, self.label = base, {}, None, []
 
-    access = entry.setdefault("access", {})
-    policy = (make_policy or AccessPolicy)(access, source.get("server_min_interval_seconds", 0))
-    try:
-        # Preserve evidence immediately, including when a later source fails.
-        row = scan_source(source, entry, policy=policy)
-    except LinuxSatDeferred as exc:
-        row = {"id": source["id"], "url": source["url"], "status": exc.status,
-               "previous_sha": entry.get("index_sha256"), "current_sha": None,
-               "candidates": [], "changed_path_count": 0}
-        if exc.status == "LINUXSAT_SERVER_INTERVAL":
-            row["not_before"] = access["last_finished"] + policy.minimum
-        elif access.get("not_before"):
-            row["not_before"] = access["not_before"]
-        row["retry_this_cycle"] = exc.retry_this_run
-    finally:
-        save_checkpoint()
-    if entry.get("content_resume_cursor"):
-        row["content_resume_cursor"] = entry["content_resume_cursor"]
-    if entry.get("partial_content_evidence"):
-        row["partial_content_evidence"] = entry["partial_content_evidence"]
-    return row
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        self.href = None
+        self.label = []
+        href = dict(attrs).get("href")
+        if href:
+            url = urllib.parse.urljoin(self.base, href)
+            path = urllib.parse.urlsplit(url)
+            if (path.scheme == "https" and path.netloc == urllib.parse.urlsplit(self.base).netloc
+                    and not path.query and path.path != "/"):
+                self.href = path.path
+
+    def handle_data(self, data):
+        if self.href:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href:
+            label = " ".join(" ".join(self.label).split())[:160]
+            if label and len(self.links) < 400:
+                self.links[self.href] = label
+            self.href = None
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def editorial_signal(source, access):
+    url = source.get("discovery_url", source["url"])
+    def parse(raw):
+        parser = PublicIndex(url)
+        parser.feed(raw.decode("utf-8", errors="replace"))
+        if not parser.links:
+            raise ValueError("No readable public navigation links; not content coverage")
+        return {"sha256": fingerprint(parser.links), "links": parser.links}
+    return access.conditional(url, {"User-Agent": "Warder-SAT-Picon-Source-Watch/2.0"}, parse)
 
 
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
          fetch_package_index=read_package_index, reviewed=None, *, save_checkpoint=lambda: None,
-         linuxsat_policy=None) -> dict:
-    report = {
-        "schema": 1,
-        "manager": "Warder SAT Picon Manager",
-        "status": "READ_ONLY_SOURCE_COMPARISON",
-        "no_picon_publication": True,
-        "sources": [],
-    }
-    for source in active_sources(config, reviewed):
-        sid = source["id"]
-        if source["kind"] == "editorial-content":
-            answer = (reviewed or {}).get(sid)
-            if answer is not None and not isinstance(answer, dict):
-                raise ValueError("Expected a supplemental content review object: " + sid)
-            report["sources"].append({
-                "id": sid, "url": source["url"], "role": source["role"],
-                "previous_sha": state["sources"][sid].get("index_sha256"),
-                "current_sha": answer.get("current_sha") if answer else None,
-                "status": "CONTENT_INVENTORY_SUBMITTED" if answer else "CONTENT_INVENTORY_PENDING",
-                "candidates": [], "changed_path_count": 0,
-            })
-            continue
-        if source["kind"] in ("http-index", "site-index", "rss-forum"):
-            if source["kind"] == "http-index":
-                from satdigitalne_source_watch import scan_source
-            elif source["kind"] == "site-index":
-                from gioppygio_source_watch import scan_source
-            try:
-                if source["kind"] == "rss-forum":
-                    row = scan_linuxsat(source, state["sources"][sid], save_checkpoint, linuxsat_policy)
-                else:
-                    row = scan_source(source, state["sources"][sid])
-            except (ValueError, KeyError, urllib.error.HTTPError, urllib.error.URLError,
-                    TimeoutError, OSError, RuntimeError) as exc:
-                row = {
-                    "id": sid, "url": source["url"], "previous_sha": state["sources"][sid].get("index_sha256"),
-                    "current_sha": None, "status": "SOURCE_ERROR_NO_ADVANCE",
-                    "error": str(exc)[:250], "candidates": [], "changed_path_count": 0,
-                }
-                if source["kind"] == "rss-forum":
-                    entry = state["sources"][sid]
-                    for key in ("content_resume_cursor", "partial_content_evidence"):
-                        if key in entry:
-                            row[key] = entry[key]
-            report["sources"].append(row)
-            continue
-        previous = state["sources"][sid]["head_sha"]
-        row = {
-            "id": sid, "repo": source["repo"], "branch": source["branch"],
-            "role": source["role"], "source_group": source["source_group"],
-            "previous_sha": previous, "current_sha": None,
-            "status": "UNVERIFIED", "changed_path_count": 0, "candidates": [],
-        }
+         access_factory=Access, clock=time.time) -> dict:
+    report = {"schema": 1, "manager": "Warder SAT Picon Manager",
+              "status": "READ_ONLY_SOURCE_COMPARISON", "no_picon_publication": True, "sources": []}
+    rules = config.get("scan_engine", {})
+    hosts = state.setdefault("scan_engine", {}).setdefault("hosts", {})
+    def scan_one(source):
+        sid, kind = source["id"], source["kind"]
+        entry = state["sources"][sid]
+        access = access_factory(source, entry, hosts, rules, clock=clock, save=save_checkpoint)
+        previous = entry.get("head_sha") if kind in ("git", "package-index") else entry.get("index_sha256")
+        row = dict(id=sid, previous_sha=previous, current_sha=None, status="UNVERIFIED",
+                   changed_path_count=0, candidates=[], **{k: source[k] for k in
+                   ("url", "repo", "branch", "role", "source_group") if k in source})
         try:
-            current = fetch_head(source["repo"], source["branch"])
-            row["current_sha"] = current
-            if current == previous:
-                row["status"] = "UNCHANGED_SKIP"
-            elif source["kind"] == "package-index":
-                row.update(compare_package_indices(source["repo"], previous, current, fetch_package_index))
-            else:
-                result = fetch_compare(source["repo"], previous, current)
-                files = result["files"]
-                ahead = result.get("ahead_by", 0)
-                if result.get("status") != "ahead" or ahead < 1:
-                    row["status"] = "DIVERGED_REVIEW_NO_ADVANCE"
-                elif len(files) >= 300 or result.get("total_commits", 0) >= 250:
-                    row["status"] = "COMPARISON_TRUNCATED_REVIEW_NO_ADVANCE"
+            if kind == "editorial-content":
+                answer = (reviewed or {}).get(sid)
+                if answer is not None:
+                    if not isinstance(answer, dict):
+                        raise ValueError("Expected a supplemental content review object: " + sid)
+                    row.update(current_sha=answer.get("current_sha"), status="CONTENT_INVENTORY_SUBMITTED")
+                elif rules.get("editorial_discovery"):
+                    prior_index = (entry.get("last_discovery") or {}).get("current_sha")
+                    signal = editorial_signal(source, access)
+                    row.update(status="EDITORIAL_INDEX_ONLY", snapshot=signal,
+                               discovery_sha256=signal["sha256"])
+                    row["candidates"] = [
+                        {"path": path, "title": title}
+                        for path, title in signal["links"].items()
+                        if (entry.get("last_discovery") or {}).get("snapshot", {})
+                           .get("links", {}).get(path) != title
+                    ][:100]
+                    row["changed_path_count"] = len(row["candidates"])
+                    row["index_unchanged"] = prior_index == signal["sha256"]
                 else:
-                    changed = [
-                        {"path": f["filename"], "status": f.get("status")}
-                        for f in files if candidate(f["filename"], source)
-                    ]
-                    row["status"] = "CHANGED_REVIEW_REQUIRED" if changed else "UNRELATED_CHANGES_ONLY"
-                    row["changed_path_count"] = len(changed)
-                    row["candidates"] = changed[:100]
-                    row["candidate_list_truncated"] = len(changed) > 100
-        except (ValueError, KeyError, urllib.error.HTTPError, urllib.error.URLError, OSError, RuntimeError) as exc:
-            row["status"] = "SOURCE_ERROR_NO_ADVANCE"
-            row["error"] = str(exc)[:250]
-        report["sources"].append(row)
-    report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED") for r in report["sources"])
+                    row["status"] = "CONTENT_INVENTORY_PENDING"
+                    return row
+            elif kind in ("http-index", "site-index", "rss-forum"):
+                if kind == "http-index":
+                    from satdigitalne_source_watch import scan_source
+                elif kind == "site-index":
+                    from gioppygio_source_watch import scan_source
+                else:
+                    from linuxsat_source_watch import scan_source
+                row.update(scan_source(source, entry, access=access))
+            else:
+                def fetch_current():
+                    args = (source["repo"], source["branch"])
+                    return fetch_head(*args, access=access) if fetch_head is branch_head else fetch_head(*args)
+                current = access.snapshot("head", fetch_current)
+                row["current_sha"] = current
+                if current == previous:
+                    row["status"] = "UNCHANGED_SKIP"
+                elif kind == "package-index":
+                    def read(repo, rev):
+                        if fetch_package_index is not read_package_index:
+                            return fetch_package_index(repo, rev)
+                        return access.snapshot("packages:" + rev, lambda:
+                            read_package_index(repo, rev, access).decode("utf-8")).encode()
+                    row.update(compare_package_indices(source["repo"], previous, current, read))
+                else:
+                    args = (source["repo"], previous, current)
+                    result = (fetch_compare(*args, access=access) if fetch_compare is compare else fetch_compare(*args))
+                    files = result["files"]
+                    if result.get("status") != "ahead" or result.get("ahead_by", 0) < 1:
+                        row["status"] = "DIVERGED_REVIEW_NO_ADVANCE"
+                    elif len(files) >= 300 or result.get("total_commits", 0) >= 250:
+                        row["status"] = "COMPARISON_TRUNCATED_REVIEW_NO_ADVANCE"
+                    else:
+                        changed = [{"path": f["filename"], "status": f.get("status")}
+                                   for f in files if candidate(f["filename"], source)]
+                        row.update(status="CHANGED_REVIEW_REQUIRED" if changed else "UNRELATED_CHANGES_ONLY",
+                                   candidates=changed[:100], changed_path_count=len(changed),
+                                   candidate_list_truncated=len(changed) > 100)
+            entry["discovery_pending"] = row["candidates"]
+            entry.pop("request_resume", None)
+            entry.pop("in_progress", None)
+            if "snapshot" in row:
+                entry["last_discovery"] = {"current_sha": row.get("discovery_sha256", row["current_sha"]),
+                                           "status": row["status"], "snapshot": row["snapshot"]}
+                if "html_sha256" in row:
+                    entry["last_discovery"]["html_sha256"] = row["html_sha256"]
+            if (row["status"] not in INCOMPLETE_COMPARISONS
+                    and not (kind == "editorial-content" and
+                             ((reviewed or {}).get(sid) or {}).get("result") == "BLOCKED")):
+                entry["last_successful_scan"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
+        except Deferred as exc:
+            row.update(status=str(exc), not_before=exc.not_before)
+        except (ValueError, KeyError, urllib.error.HTTPError, urllib.error.URLError,
+                OSError, RuntimeError, http.client.HTTPException) as exc:
+            row.update(status="SOURCE_ERROR_NO_ADVANCE", error=str(exc)[:250])
+        for key in ("content_resume_cursor", "request_resume"):
+            if key in entry:
+                row[key] = entry[key]
+        return row
+
+    sources = active_sources(config, reviewed)
+    rows = {source["id"]: scan_one(source) for source in sources}
+    # Other sources and supplied content receipts were processed first; only retry
+    # already-due work. No timer, busy polling or waiting on Retry-After.
+    for source in sources:
+        sid = source["id"]
+        due = rows[sid].get("not_before")
+        if due is not None and due <= clock():
+            rows[sid] = scan_one(source)
+    report["sources"] = [rows[source["id"]] for source in sources]
+    report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED")
+                                    for r in report["sources"])
     report["unchanged_sources"] = sum(r["status"] == "UNCHANGED_SKIP" for r in report["sources"])
     report["targeted_sources_not_requested"] = [
         s["id"] for s in supplemental_sources(config)
         if s["cadence"] == "targeted" and s["id"] not in (reviewed or {})
     ]
-    return annotate_coverage(config, state, report, reviewed)
+    annotate_coverage(config, state, report, reviewed)
+    for row in report["sources"]:
+        entry = state["sources"][row["id"]]
+        if config.get("scan_engine") or row["id"] in (reviewed or {}) or "last_successful_scan" in entry or "access" in entry:
+            entry["last_result"] = row["coverage_status"]
+    save_checkpoint()
+    return report
+
+
+def write_checkpoint(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as fh:
+        staging = Path(fh.name)
+        try:
+            json.dump(state, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+            os.replace(staging, path)
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+CONTENT_ID = re.compile(r"[A-Za-z0-9_.:/-]{1,180}")
+DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+def content_target(source, cursor):
+    url = cursor["url"]
+    host = https_host(url)
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.fragment or parsed.query and not re.fullmatch(r"pageNo=[1-9][0-9]*", parsed.query):
+        raise ValueError("Content cursor must not contain credentials or tracking parameters")
+    if source["kind"] == "rss-forum":
+        from linuxsat_source_watch import HOSTS
+        if host not in HOSTS or not re.match(
+                r"^/(?:thread/[1-9][0-9]*(?:[-/]|$)|board/19(?:[-/]|$)|"
+                r"cms/file-download/[1-9][0-9]*/?$|attachment/[1-9][0-9]*(?:[-/]|$))", parsed.path):
+            raise ValueError("Untrusted LinuxSat content target")
+    elif host != https_host(source["url"]):
+        raise ValueError("Content target must match its registered source host")
+    for field in ("board_page", "thread_id", "thread_page", "post_id", "attachment_id"):
+        if field in cursor and cursor[field] is not None and (
+                type(cursor[field]) is not int or cursor[field] < 1):
+            raise ValueError("Invalid content cursor field: " + field)
+    return url
+
+
+def content_record(config, state, source_id, *, progress=None, permit=None, clock=time.time):
+    known = {x["id"]: x for x in config["sources"] + supplemental_sources(config)}
+    src, entry = known[source_id], state["sources"][source_id]
+    common = state.setdefault("scan_engine", {})
+    access = Access(src, entry, common.setdefault("hosts", {}), config.get("scan_engine"), clock=clock)
+    if progress is None and permit is None:
+        return {"source": source_id, "cursor": entry.get("content_resume_cursor"),
+                "initial_audit": {k: v for k, v in entry.get("initial_audit", {}).items()
+                                  if k not in ("evidence", "threads_first_page_read")},
+                "access": entry.get("access", {}),
+                "partial_content_evidence": entry.get("partial_content_evidence"),
+                "not_before": access.deadline(https_host(src["url"])),
+                "candidates": entry.get("discovery_pending", []),
+                "complete_checkpoint": entry.get("content_checkpoint"),
+                "last_result": entry.get("last_result")}
+    ledger = entry.setdefault("verified_content", {})
+    digests = common.setdefault("verified_sha256", {})
+    if permit is not None:
+        url = content_target(src, permit["cursor"])
+        key, digest = permit.get("id"), permit.get("sha256")
+        if ((key and not permit.get("mutable") and key in ledger
+             and (digest is None or ledger[key]["sha256"] == digest)) or
+                (digest and digest in digests and permit.get("same_artifact") is True)):
+            return {"status": "SKIP_KNOWN_BYTES", "url": url,
+                    "identity_review_separate": True}
+        access.before(url, wait=False)
+        return {"status": "READY", "url": url, "interval": access.state.get("interval", access.base)}
+    if src["kind"] == "rss-forum" and progress.get("via") != "cloud-browser":
+        raise ValueError("LinuxSat content observations require the existing guest Cloud Browser")
+    cursor = progress["cursor"]
+    url = content_target(src, cursor)
+    observed = progress.get("observed_url") or url
+    content_target(src, {"url": observed})
+    status = progress.get("http_status")
+    if type(status) is not int or not 100 <= status <= 599:
+        raise ValueError("Invalid observed HTTP status")
+    elapsed = progress.get("elapsed_seconds", 0)
+    if not valid_interval(elapsed):
+        raise ValueError("Invalid observed duration")
+    retry = progress.get("retry_after")
+    if retry is not None and (not isinstance(retry, (str, int)) or len(str(retry)) > 80):
+        raise ValueError("Invalid Retry-After observation")
+    receipts = progress.get("verified", [])
+    if not isinstance(receipts, list) or len(receipts) > 400:
+        raise ValueError("Invalid verified evidence list")
+    if receipts and not 200 <= status < 300:
+        raise ValueError("A failed response cannot verify new content")
+    pending = []
+    for item in receipts:
+        key, sha = item["id"], item["sha256"]
+        if not CONTENT_ID.fullmatch(key) or not DIGEST.fullmatch(sha):
+            raise ValueError("Expected stable evidence ID and SHA-256")
+        if item.get("kind") not in {"post", "attachment", "reference", "logo", "article", "index"}:
+            raise ValueError("Unsupported evidence kind")
+        proof_url = content_target(src, {"url": item["url"]})
+        rec = {"sha256": sha, "kind": item["kind"], "url": proof_url}
+        if "bytes" in item:
+            if type(item["bytes"]) is not int or item["bytes"] <= 0:
+                raise ValueError("Invalid evidence byte count")
+            rec["bytes"] = item["bytes"]
+        if key in ledger and ledger[key]["sha256"] != sha:
+            history = ledger[key].get("previous", []) + [
+                {k: v for k, v in ledger[key].items() if k != "previous"}]
+            rec["previous"] = history
+        pending.append((key, rec))
+    entry["content_resume_cursor"] = cursor
+    for key, rec in pending:
+        ledger[key] = rec
+        origin = source_id + ":" + key
+        locations = digests.setdefault(rec["sha256"], [])
+        if origin not in locations:
+            locations.append(origin)
+    entry["last_result"] = "REVIEW" if 200 <= status < 300 else "BLOCKED"
+    access.observe(observed, status, elapsed, {"Retry-After": retry}, save=False)
+    return {"status": entry["last_result"], "cursor": cursor,
+            "verified_receipts": len(pending), "complete": False}
 
 
 def main() -> int:
@@ -465,42 +649,50 @@ def main() -> int:
                         help="JSON reviews keyed by source ID and bound to the exact observed revisions")
     parser.add_argument("--advance", action="store_true",
                         help="Explicitly acknowledge reviewed source changes; not an automatic publication")
-    parser.add_argument("--linuxsat-progress", type=Path,
-                        help="Record a guest browser observation and its next unreviewed cursor; no network")
+    parser.add_argument("--persist-state", action="store_true",
+                        help="Durably checkpoint pace, discovery and progress without claiming completion")
+    extra = parser.add_mutually_exclusive_group()
+    extra.add_argument("--content-plan", metavar="SOURCE")
+    extra.add_argument("--permit-content", type=Path, metavar="REQUEST")
+    extra.add_argument("--record-content", type=Path, metavar="OBSERVATION")
+    extra.add_argument("--linuxsat-progress", dest="linuxsat_progress", type=Path, metavar="OBSERVATION",
+                       help="Legacy guest-browser receipt, handled by the same shared content interface")
     args = parser.parse_args()
-    if args.linuxsat_progress and (args.advance or args.validate_only or args.content_review or args.output):
-        parser.error("--linuxsat-progress is standalone; it does not scan or advance baselines")
+    auxiliary = args.content_plan or args.permit_content or args.record_content or args.linuxsat_progress
+    if auxiliary and (args.advance or args.validate_only or args.content_review or args.output):
+        parser.error("Choose either content coordination or a source cycle")
     config, state = read_json(args.config), read_json(args.state)
     validate(config, state)
+    if auxiliary:
+        saving = args.record_content or args.linuxsat_progress
+        doc = read_json(saving or args.permit_content) if not args.content_plan else None
+        if args.linuxsat_progress:
+            doc.update(source_id=LINUXSAT_ID, via="cloud-browser")
+        try:
+            if args.content_plan:
+                result = content_record(config, state, args.content_plan)
+            else:
+                result = content_record(config, state, doc["source_id"],
+                                        progress=doc if saving else None,
+                                        permit=doc if args.permit_content else None)
+        except Deferred as exc:
+            if saving:
+                write_checkpoint(args.state, state)
+            print(json.dumps({"status": str(exc), "not_before": exc.not_before}))
+            return 2
+        if saving:
+            write_checkpoint(args.state, state)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     if args.validate_only:
         print(f"VALID_CONFIG: {len(config['sources'])} core sources and "
               f"{len(supplemental_sources(config))} supplemental sources; no content scan")
         return 0
-    if args.linuxsat_progress:
-        from linuxsat_source_watch import AccessPolicy, LinuxSatDeferred, record_content_progress
-
-        entry = state["sources"][LINUXSAT_ID]
-        policy = AccessPolicy(entry.setdefault("access", {}))
-        progress = read_json(args.linuxsat_progress)
-        try:
-            record_content_progress(entry, progress, policy)
-        except LinuxSatDeferred as exc:
+    def persist():
+        if args.persist_state:
             write_checkpoint(args.state, state)
-            print(exc.status)
-            return 2
-        write_checkpoint(args.state, state)
-        return 0
-    before = json.dumps(state["sources"][LINUXSAT_ID], sort_keys=True)
-
-    def save_linuxsat():
-        nonlocal before
-        current = json.dumps(state["sources"][LINUXSAT_ID], sort_keys=True)
-        if current != before:
-            write_checkpoint(args.state, state)
-            before = current
-
     result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None,
-                  save_checkpoint=save_linuxsat)
+                  save_checkpoint=persist)
     payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -509,7 +701,7 @@ def main() -> int:
         print(payload, end="")
     if args.advance:
         if not result["safe_to_advance_after_explicit_review"]:
-            print("BLOCKED: content coverage is incomplete; no checkpoint was changed", file=sys.stderr)
+            print("BLOCKED: content coverage is incomplete; no complete checkpoint was advanced", file=sys.stderr)
             return 2
         changed = [r for r in result["sources"] if r["coverage_status"] == "PASS"]
         if changed:
@@ -519,8 +711,10 @@ def main() -> int:
                 entry = state["sources"][row["id"]]
                 if kind == "rss-forum":
                     entry["content_checkpoint"] = row["content_review"]
-                    entry.pop("content_resume_cursor", None)
-                if kind in ("http-index", "site-index", "rss-forum") and row["current_sha"]:
+                    if row["content_review"].get("initial_audit_complete") is True:
+                        entry.setdefault("initial_audit", {})["status"] = "COMPLETE"
+                        entry.pop("content_resume_cursor", None)
+                if kind in ("http-index", "site-index", "rss-forum") and row["current_sha"] and row.get("snapshot") is not None:
                     state["sources"][row["id"]]["index_sha256"] = row["current_sha"]
                     state["sources"][row["id"]]["snapshot"] = row["snapshot"]
                 elif kind == "editorial-content":

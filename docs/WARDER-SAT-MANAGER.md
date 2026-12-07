@@ -1,12 +1,47 @@
 ## 5. 12. 2026 — Aktuálne pravidlá verejných SAT zdrojov
 
+## Trvalý adaptívny Scan Engine (7. 12. 2026)
+
+Tento oddiel nahrádza staršie údaje o harmonograme aj o pevnom čakaní.
+Existujúci jediný Warder SAT Picon Manager beží **každý štvrtok o 08:00 Europe/Bratislava**.
+V každom behu sa použije čerstvý checkout PiconHub `main`. CI ostáva iba kontrola,
+bez nového workflowu alebo vlastného cron-u.
+
+- Spusti `python3 plugin/tools/sat_source_watch.py --persist-state --output /tmp/warder-sat-source-watch.json`.
+  Rovnaká vstupná brána riadi Git/Packages, SatDigitalne, GioppyGio, LinuxSat RSS aj redakčnú navigáciu.
+  ETag/Last-Modified a 304 opakujú iba overený štruktúrovaný signál, nie previerku obsahu.
+  Začiatok LinuxSat je 2,5 s sekvenčne, pričom vyšší deklarovaný limit má prednosť.
+  Pri 429/503 sa odloží konkrétny zdroj a hostiteľ, nie celý beh. K splatným požiadavkám
+  sa motor vráti po spracovaní ďalších zdrojov bez čakania na koniec cooldownu.
+- Existujúci natívny hosťovský Cloud Browser ostáva jediný spôsob akvizície LinuxSat obsahu.
+  Najprv načítaj `--content-plan linuxsat-e2-picons-forum`. Pre každú potrebnú navigáciu
+  alebo prílohu odovzdaj `--permit-content request.json` s `source_id`, objektom `cursor`
+  a pri nemennej prílohe voliteľným `id` (napr. `attachment:258831`); pri známej revízii
+  aj `sha256`. Pri čítaní meniteľného príspevku pošli `mutable: true`.
+  Neotváraj cieľ pri `SKIP_KNOWN_BYTES` ani pred `not_before`. Ak je požiadavka
+  odložená, spracuj vyhľadané referencie, porovnaj živé produkčné dáta alebo prejdi ďalší zdroj.
+- Skutočný výsledok prehliadača zaznamenaj `--record-content observation.json`.
+  Má `source_id`, `via: cloud-browser`, `http_status`, `cursor` ďalšej práce
+  a voliteľné `observed_url`, `elapsed_seconds`, `retry_after`, `verified`.
+  Každé overenie obsahuje `id`, `kind`, `url`, SHA-256 a voliteľný počet bajtov.
+  Zapíš len skutočne prečítaný post alebo overenú prílohu, nie všetky odkazy zo stránky.
+  Zhoda bajtov naprieč zdrojmi šetrí prenos. Neskracuje overenie DVB identity inej služby.
+- Stav zapíš do existujúceho JSON registra bežným PR a kontrolou main. Pri odložení zachovaj
+  pôvodný úplný checkpoint. Samotný lokálny alebo CI súbor nie je stav budúceho Worku.
+  Až doložený úplný cyklus povoľuje `--advance`; pri prvom úplnom LinuxSat audite
+  doplň do presného `--content-review` aj `initial_audit_complete: true`.
+  Historické záznamy a úsudky o grafike sa neprepisujú prevádzkovým stavom.
+- Prenesený audit 7. 12. má 787 inventarizovaných tém, 238 otvorených prvých strán
+  a 43 skutočne overených príloh. Otvorené prvé strany a inventár odkazov nie sú plný audit.
+  Po opakovanom 429 ostáva kurzor na stránke 12, vlákno 146546, strana 1. Bez ďalšieho
+  pokusu v obmedzenom cykle. Najbližší povolený pokus v existujúcom harmonograme je
+  10. 12. 2026 o 08:00 Europe/Bratislava. Žiadne nové produkčné PNG ani IPK týmto zápisom.
+
+
 **Tento oddiel nahrádza staršie obmedzenie na autora Azzurra a vlákno 157954.** Existujúci jediný SAT manažér môže ako neprihlásený hosť čítať relevantné verejné témy LinuxSat-Support a získať potrebné verejné originály od všetkých autorov cez natívny Cloud Browser a `downloadMedia`. Bez účtu, Secrets, CAPTCHA či obchádzania oprávnení fóra. GitHub Actions nepripájajú ani nesťahujú LinuxSat prílohy. RSS je len navigácia a filter nerozhoduje podľa autora alebo ID vlákna. Picons per piece, 157954 a ďalšie aktuálne relevantné témy sleduj podľa posledného úplného postového inventára. Verejné materiály o satelitných retransmisiách talianskeho DTT na 9°E/5°W sú v rozsahu, nie čisto pozemný obsah ani IPTV. Zmazané posty nerekonštruuj. Pri každom novom relevantnom origináli zapíš URL, autora, ID príspevku a prílohy, formát, rozmery alebo počet kontrolovaných členov, dĺžku a celý SHA-256. Overenie prístupu alebo získanie súboru na posúdenie neudeľuje práva na šírenie.
 
-**LinuxSat – adaptívny sekvenčný režim (7. 12. 2026).** Najprv skontroluj RSS (ak server posiela ETag alebo Last-Modified, použije sa podmienený GET) a zmeny v zoznamoch tém. Otvor iba relevantnú zmenenú alebo ešte neoverenú stranu a konkrétnu verejnú prílohu. Duplicitné URL, rovnaké ID prílohy alebo už porovnaný SHA-256 znova nespracúvaj. V otvorenom historickom audite pokračuj od `content_resume_cursor` a použi uložený rozsah zo súboru `linuxsat-content-20261207.json`, nie prvú stranu fóra.
-
-Manuálne riadené návštevy fóra aj RSS majú iba jednu rozpracovanú požiadavku. Pri normálnej prevádzke nechaj 2–3 sekundy **medzi** požiadavkami, nie pred prvou. Pri pomalej odozve, timeoute alebo preťažení zdvojnásob bežný odstup najviac na 20–30 sekúnd, po zotavení ho znižuj. Dodrž vyšší zverejnený limit servera (`server_min_interval_seconds`) a `Retry-After` aj vtedy, keď presiahne tento interval. Po 429 nepokračuj na inej URL toho istého fóra a nečakaj nečinne. Hneď ulož posledný nedokončený bod, pokračuj ostatnými zdrojmi alebo spracovaním už získaných dát. Po prvom 429 sa smieš vrátiť až po `not_before` (pri chýbajúcom údaji najskôr po 60 sekundách). Druhý 429 v tom istom cykle odkladá celý zdroj do ďalšieho existujúceho cyklu, prípadne ešte dlhšie podľa `Retry-After`. Neotváraj zakázaný obsah. Samotné technické pripojenie neoveruje obsah.
-
-Nedokončený stav používaj v existujúcom registri `source-watch-state.json`, oddelene od schválenej RSS a obsahovej základne. Pri návšteve cez natívny Cloud Browser môžeš polohu a odpoveď zapísať cez existujúci manažér `python3 plugin/tools/sat_source_watch.py --linuxsat-progress <pozorovanie.json>`. Súbor obsahuje `cursor` s `url`, podľa dostupnosti číselné `board_page`, `thread_id`, `thread_page`, `post_id`, `attachment_id`, ďalej `http_status` a voliteľný pôvodný `retry_after`. Príkaz nevykonáva sieťové volanie, nevytvára nový plán a neposúva kontrolný bod úplného auditu. Na evidenciu úplného obsahového PASS naďalej slúži pôvodný proces. Keď prehliadač neukáže hlavičku, hodnotu nevymýšľaj.
+Prevzatý verejný inventár a dôkazy z PR #151 zostávajú v existujúcom [audite LinuxSat](../reports/sat-manager/linuxsat-content-20261207.json).
+Pôvodný LinuxSat príkaz `--linuxsat-progress` je kompatibilný vstup do tej istej spoločnej evidencie. Pri chýbajúcej hlavičke sa hodnota nevymýšľa.
 
 **Rozsah jediného cyklu.** Zachovaj Vhannibal, KingOfSat, LyngSat a oficiálne zdroje vysielateľov, plus pôvodných desať zdrojov. Ich zoznam aj deväť pravidelných nových zdrojov a päť cielených grafických databáz sú v `reports/sat-manager/sources.json`. Satbeams má vysokú prioritu pri transpondéroch, SID, provideroch a nových službách. SatInform zostáva pomocný technický zdroj, nie preukázaný nástupca FlySatu. FlySat sa nesleduje. Sat-Universe, Satellites.co.uk a SatelitnáTV.sk porovnávaj s primárnymi DVB údajmi. Broadband TV News, Advanced Television, NewscastStudio a Brandemia sleduj pri štartoch, rebrandingoch, nových logách a zmenách platforiem. Duplicitná agentúrna správa, prepis KingOfSat či zrkadlo sú jeden pôvod. Plánované zmeny eviduj oddelene od aktívnej presnej Enigma2 referencie.
 

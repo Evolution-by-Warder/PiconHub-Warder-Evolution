@@ -14,7 +14,8 @@
     "linuxsat_guest_browser_restored": true,
     "versioned_source_checkpoints_advanced": false,
     "production_picons_changed": false,
-    "scheduled_next": "2026-12-17T08:00:00+01:00"
+    "scheduled_next": "2026-12-17T08:00:00+01:00",
+    "superseded_schedule_note": "Historical timing only; current recurring schedule is scan_engine.schedule."
   },
   "checkpoint_date": "2026-12-05",
   "checkpoint_kind": "VERIFIED_INCREMENTAL_SAT_TV_PUBLICATION",
@@ -4519,6 +4520,33 @@
       "png": 0,
       "zip": 0,
       "ipk": 0
+    }
+  },
+  "scan_engine": {
+    "version": 1,
+    "entry_point": "plugin/tools/sat_source_watch.py",
+    "checkpoint_file": "reports/sat-manager/source-watch-state.json",
+    "schedule": {
+      "next": "2026-12-10T08:00:00+01:00",
+      "rrule": "FREQ=WEEKLY;BYDAY=TH",
+      "timezone": "Europe/Bratislava",
+      "existing_manager_only": true
+    },
+    "linuxsat_initial_audit": {
+      "status": "BLOCKED",
+      "cursor": {
+        "url": "https://www.linuxsat-support.com/thread/146546-picons-full-trasparent-30-ovest-by-gioppygio/",
+        "board_page": 12,
+        "thread_id": 146546,
+        "thread_page": 1,
+        "post_id": null,
+        "attachment_id": null
+      },
+      "first_pages_read": 238,
+      "first_pages_not_read": 549,
+      "verified_attachments": 43,
+      "not_before": "2026-12-10T08:00:00+01:00",
+      "reason": "Repeated actual HTTP 429; no exposed Retry-After at the current cursor. Resume on the next scheduled cycle; never treat inventory as reviewed content."
     }
   }
 }

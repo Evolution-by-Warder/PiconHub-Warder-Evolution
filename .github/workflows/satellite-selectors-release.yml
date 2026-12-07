@@ -125,7 +125,7 @@ jobs:
               for row in report['sources']:
                   line = ' '.join(str(row.get(k, '')) for k in ('id', 'coverage_status', 'coverage_reason', 'error'))
                   fields = {k: row[k] for k in ("id", "coverage_status", "coverage_reason",
-                            "signal_status", "current_sha", "error",
+                            "signal_status", "current_sha", "error", "not_before", "discovery_sha256",
                             "rss_items_seen", "payload_sha256", "html_sha256",
                             "missing_head_validators", "archive_names_seen",
                             "archive_digests_verified", "archive_bytes_verified") if k in row}
@@ -133,6 +133,8 @@ jobs:
                   fields["index_dates"] = (row.get("snapshot") or {}).get("index_dates", {})
                   notice = json.dumps(fields, ensure_ascii=True)[:3500].replace("%", "%25")
                   print("::notice::WARDER_SOURCE " + notice)
+                  if row.get("signal_status") == "EDITORIAL_INDEX_ONLY":
+                      print("::notice::WARDER_HTTP_PROBE " + notice)
                   if row["id"] == "gioppygio-sat-snp":
                       for name in (row.get("snapshot") or {}).get("archive_names", []):
                           print("    GioppyGio SNP 220x132: " + json.dumps(name, ensure_ascii=True), file=out)
@@ -146,51 +148,6 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
-      - name: Probe additional source endpoints without promoting them
-        run: |
-          python3 - <<'PYPROBE'
-          from concurrent.futures import ThreadPoolExecutor
-          import hashlib, json
-          from urllib.parse import urlsplit
-          from urllib.request import build_opener, HTTPRedirectHandler, Request
-
-          class SameHost(HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, url):
-                  old, new = urlsplit(req.full_url), urlsplit(url)
-                  if new.scheme != 'https' or new.hostname != old.hostname or new.port not in (443, None) or new.username:
-                      raise ValueError('Redirect requires independent official host verification')
-                  return super().redirect_request(req, fp, code, msg, headers, url)
-
-          sources = [
-              ('gioppygio-www-candidate', 'https://www.gioppygio.it/ful-trs-1.html'),
-              ('vhannibal', 'https://www.vhannibal.net/'),
-              ('kingofsat-hotbird', 'https://en.kingofsat.net/pos-13.0E'),
-              ('lyngsat-hotbird', 'https://www.lyngsat.com/Hotbird-13F-13G.html'),
-          ]
-          def check(item):
-              name, url = item
-              row = dict(id=name, url=url, status='SOURCE_ERROR_NO_ADVANCE')
-              try:
-                  request = Request(url, headers={'User-Agent':'Warder-Picon-Source-Review/1.0',
-                                                  'Cache-Control':'no-cache', 'Accept':'text/html'})
-                  with build_opener(SameHost).open(request, timeout=20) as response:
-                      data = response.read(2_000_001)
-                      if not data or len(data)>2_000_000 or response.headers.get_content_type() != 'text/html':
-                          raise ValueError('Unexpected response type or size')
-                      length = response.headers.get('Content-Length')
-                      if length is not None and int(length) != len(data):
-                          raise ValueError('Incomplete HTTP response')
-                      row.update(status='HTTP_CONTENT_REVIEW_NO_ADVANCE',
-                                 bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
-                                 etag=response.headers.get('ETag'),
-                                 last_modified=response.headers.get('Last-Modified'))
-              except (OSError, ValueError) as error:
-                  row['error'] = str(error)[:250]
-              return row
-          with ThreadPoolExecutor(max_workers=4) as pool:
-              for row in pool.map(check, sources):
-                  print('::notice::WARDER_HTTP_PROBE '+json.dumps(row,ensure_ascii=True).replace('%','%25'))
-          PYPROBE
   publish-builtin-data:
     if: github.event_name == 'push' && github.repository_id == '1360985451' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
