@@ -211,14 +211,21 @@ def verify_sat_changes(sid, selector, before, after, approval, package_dir, max_
     if not isinstance(approval, dict) or not approval:
         raise ValueError("missing approved SAT PNG digests for " + sid)
     position = selector["position"]
-    tenths = int(position[:-1].replace(".", ""))
-    orbit = tenths if position.endswith("e") else 3600 - tenths
+    terrestrial = sid == "DTT_ITALIA" and selector["kind"] == "dvb-t" and position == "dtt"
+    if selector["kind"] not in ("sat-tv", "sat-radio") and not terrestrial:
+        raise ValueError("invalid built-in service category")
+    if not terrestrial:
+        tenths = int(position[:-1].replace(".", ""))
+        orbit = tenths if position.endswith("e") else 3600 - tenths
     for name, variants in approval.items():
         if not SAT_PNG.fullmatch(name) or not isinstance(variants, dict):
             raise ValueError("invalid approved SAT service")
         parts = name[:-4].split("_")
         radio = int(parts[2], 16) in (2, 10)
-        if int(parts[6], 16) >> 16 != orbit:
+        if terrestrial:
+            if int(parts[6], 16) not in (0xEEEE0000, 0xEEEE0272):
+                raise ValueError("service namespace does not match DTT Italia: " + name)
+        elif int(parts[6], 16) >> 16 != orbit:
             raise ValueError("service namespace does not match the satellite position: " + name)
         if (radio != (selector["kind"] == "sat-radio") or int(parts[3], 16) == 0
                 or (not radio and int(parts[2], 16) not in (1, 17, 22, 25, 31, 32, 33))
@@ -634,11 +641,11 @@ def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve,
     updates=[];seen=set(); candidates={}
     for entry in request["selectors"]:
         sid=entry["selector_id"]
-        if sid in seen or entry.get("state")!="READY" or not re.fullmatch(r"[0-9]+[EW](?:_[AB])?",sid):
+        if sid in seen or entry.get("state")!="READY" or (sid != "DTT_ITALIA" and not re.fullmatch(r"[0-9]+[EW](?:_[AB])?",sid)):
             raise ValueError("invalid built-in request")
         seen.add(sid)
         kind=entry["catalogue_kind"]
-        if kind not in ("sat-tv","sat-radio"):
+        if kind not in (("dvb-t",) if sid == "DTT_ITALIA" else ("sat-tv","sat-radio")):
             raise ValueError("invalid satellite category")
         approved=entry["approved_pngs"]
         previous={};current={}
@@ -647,11 +654,16 @@ def prepare_builtin(baseline, request, ref, folder, materialize, fetch=retrieve,
                 key=(sid,family,size)
                 p=base[key]
                 position=entry["orbital_position"]
-                orbit_id=re.fullmatch(r"([0-9]+)([EW])(?:_([AB]))?",sid)
-                tenths=int(orbit_id[1])+(1 if sid=="48E_B" else 0)
-                canonical="%d.%d%s"%(tenths//10,tenths%10,orbit_id[2].lower())
-                if position!=canonical or p.get("orbital_position",canonical)!=canonical:
-                    raise ValueError("incorrect requested satellite")
+                if sid == "DTT_ITALIA":
+                    if (position != "dtt" or p.get("warder_key") != "dtt-italia"
+                            or p.get("orbital_position", "dtt") != "dtt"):
+                        raise ValueError("incorrect requested DTT Italia")
+                else:
+                    orbit_id=re.fullmatch(r"([0-9]+)([EW])(?:_([AB]))?",sid)
+                    tenths=int(orbit_id[1])+(1 if sid=="48E_B" else 0)
+                    canonical="%d.%d%s"%(tenths//10,tenths%10,orbit_id[2].lower())
+                    if position!=canonical or p.get("orbital_position",canonical)!=canonical:
+                        raise ValueError("incorrect requested satellite")
                 old=archive(p,overrides.get(key))
                 if key in overrides:
                     old.pop("png_count",None)

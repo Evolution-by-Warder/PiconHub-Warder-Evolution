@@ -318,5 +318,157 @@ class BuiltinReceiptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exporter.validate_builtin_receipt([row,row], manifest, request, ref)
 
+
+class DttItaliaBuiltinRelease(unittest.TestCase):
+    def test_exact_dtt_namespace_and_nine_variant_integrity(self):
+        import hashlib
+        import io
+        import tempfile
+        import zipfile
+        from unittest.mock import patch
+
+        names = ("1_0_19_3F5_10E1_217C_EEEE0000_0_0_0.png",
+                 "1_0_19_409_10E1_217C_EEEE0272_0_0_0.png")
+        sizes = exporter.SAT_SIZES
+        families = exporter.SAT_FAMILIES
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            approval = {}
+            previous = {}
+            current = {}
+            for size in sizes:
+                w, h = map(int, size.split("x"))
+                data = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                        + __import__("struct").pack(">II", w, h) + b"test")
+                png_hash = hashlib.sha256(data).hexdigest()
+                for name in names:
+                    approval.setdefault(name, {}).setdefault(size, {})
+                    for family in families:
+                        approval[name][size][family] = png_hash
+                for family in families:
+                    raw = io.BytesIO()
+                    with zipfile.ZipFile(raw, "w") as archive:
+                        for name in names:
+                            archive.writestr(name, data)
+                    payload = raw.getvalue()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    (folder / (digest + ".zip")).write_bytes(payload)
+                    current[("DTT_ITALIA", family, size)] = dict(
+                        filename=digest + ".zip", bytes=len(payload), sha256=digest,
+                        resolution=size, selector_id="DTT_ITALIA", png_count=2)
+            with self.assertRaisesRegex(ValueError, "missing or changed"):
+                bad = copy.deepcopy(approval)
+                bad[names[0]]["50x30"]["channel-black"] = "0"*64
+                exporter.verify_sat_changes(
+                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                    {}, current, bad, folder)
+            self.assertEqual(
+                exporter.verify_sat_changes(
+                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                    {}, current, approval, folder), set(names))
+            for namespace in ("1040000", "EEEE0123"):
+                with self.subTest(namespace=namespace), self.assertRaisesRegex(ValueError, "namespace"):
+                    bad_namespace = names[0].replace("EEEE0000", namespace)
+                    exporter.verify_sat_changes(
+                        "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                        {}, current, {bad_namespace: approval[names[0]]}, folder)
+            with self.assertRaisesRegex(ValueError, "category"):
+                exporter.verify_sat_changes(
+                    "DTT_UNKNOWN", dict(kind="dvb-t", position="dtt"),
+                    {}, {}, approval, folder)
+
+    def test_rejects_mismatched_selector_kind(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            base = {"packages": [], "parts": []}
+            request = {"selectors": [dict(selector_id="DTT_ITALIA", state="READY",
+                                          catalogue_kind="sat-tv", approved_pngs={},
+                                          orbital_position="dtt")]}
+            with self.assertRaisesRegex(ValueError, "category"):
+                exporter.prepare_builtin(base, request, "a"*40, Path(work),
+                                         lambda *args: None, fetch=lambda *args: b"")
+
+
+
+    def test_prepare_builtin_dtt_italia_reuses_verified_donor(self):
+        import hashlib
+        import io
+        import struct
+        import tempfile
+        import zipfile
+        import zlib
+
+        names = ("1_0_19_3F5_10E1_217C_EEEE0000_0_0_0.png",
+                 "1_0_19_409_10E1_217C_EEEE0000_0_0_0.png")
+        def png(width, height):
+            def chunk(kind, data):
+                return (struct.pack(">I", len(data)) + kind + data
+                        + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+            return (b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\x00\x00\x00" * width) * height, 9))
+                    + chunk(b"IEND", b""))
+
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            base, parts, sources, approval, payloads = [], [], {}, {}, {}
+            for size in exporter.SAT_SIZES:
+                w, h = map(int, size.split("x"))
+                data = png(w, h)
+                digest = hashlib.sha256(data).hexdigest()
+                for name in names:
+                    approval.setdefault(name, {}).setdefault(size, {})
+                    for family in exporter.SAT_FAMILIES:
+                        approval[name][size][family] = digest
+                for family in exporter.SAT_FAMILIES:
+                    key = ("DTT_ITALIA", family, size)
+                    output = io.BytesIO()
+                    with zipfile.ZipFile(output, "w") as archive:
+                        archive.writestr("1_0_19_3F5_10E1_217C_AAAA0000_0_0_0.png", data)
+                    raw = output.getvalue()
+                    sha = hashlib.sha256(raw).hexdigest()
+                    filename = "dtt-%s-%s.zip" % (size, family)
+                    base.append(dict(selector_id=key[0], family=family,
+                                     resolution=size, warder_key="dtt-italia",
+                                     filename=filename, sha256=sha, bytes=len(raw),
+                                     png_count=1,
+                                     parts=[exporter.RAW_ROOT + filename + ".part00"]))
+                    parts.append(dict(filename=filename + ".part00", sha256=sha, bytes=len(raw)))
+                    payloads[exporter.RAW_ROOT + filename + ".part00"] = raw
+                sources[digest] = dict(donor=["DTT_ITALIA", "channel-black", size],
+                                       member="1_0_19_3F5_10E1_217C_AAAA0000_0_0_0.png")
+            request = dict(selectors=[dict(selector_id="DTT_ITALIA", state="READY",
+                                           catalogue_kind="dvb-t", orbital_position="dtt",
+                                           approved_pngs=approval)], sources=sources)
+            class Materializer:
+                @staticmethod
+                def write_zip(path, files):
+                    with zipfile.ZipFile(path, "w") as archive:
+                        for name in sorted(files):
+                            archive.writestr(name, files[name][1])
+                    content = path.read_bytes()
+                    return len(content), hashlib.sha256(content).hexdigest()
+            updates = exporter.prepare_builtin(
+                dict(packages=base, parts=parts), request, "a"*40, folder,
+                Materializer.write_zip,
+                fetch=lambda url, length, sha: payloads[url])
+            self.assertEqual(len(updates), 9)
+            self.assertEqual({row["selector_id"] for row in updates}, {"DTT_ITALIA"})
+            self.assertTrue(all(row["base_sha256"] in {p["sha256"] for p in base}
+                                for row in updates))
+            wrong_base = copy.deepcopy(base)
+            wrong_base[0]["warder_key"] = "dtt-other"
+            with self.assertRaisesRegex(ValueError, "incorrect requested DTT Italia"):
+                exporter.prepare_builtin(
+                    dict(packages=wrong_base, parts=parts), request, "a"*40, folder,
+                    Materializer.write_zip,
+                    fetch=lambda url, length, sha: payloads[url])
+            for row in updates:
+                with zipfile.ZipFile(folder / (row["sha256"] + ".zip")) as archive:
+                    self.assertEqual(len(archive.namelist()), 3)
+                    self.assertTrue(set(names) <= set(archive.namelist()))
+                    self.assertIsNone(archive.testzip())
+
+
 if __name__ == '__main__':
     unittest.main()
