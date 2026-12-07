@@ -405,7 +405,7 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
                         + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
             return (b"\\x89PNG\\r\\n\\x1a\\n"
                     + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-                    + chunk(b"IDAT", zlib.compress(b"\\x00" + b"\\x00\\x00\\x00\\x00" * width, 9) * height)
+                    + chunk(b"IDAT", zlib.compress((b"\\x00" + b"\\x00\\x00\\x00\\x00" * width) * height, 9))
                     + chunk(b"IEND", b""))
 
         with tempfile.TemporaryDirectory() as work:
