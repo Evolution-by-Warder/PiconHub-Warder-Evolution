@@ -55,6 +55,10 @@ def revision():
 
 
 def build(destination,source_revision=None):
+    from warder_ipk_policy import require_approval
+    require_approval(ROOT.parent, 'PiconHub')
+    if source_revision is not None and source_revision != revision():
+        raise SystemExit('IPK BUILD BLOCKED: source revision must equal the checkout')
     version=(RUNTIME/"version.txt").read_text().strip()
     runpy.run_path(str(RUNTIME/"warder_update.py"))["version_key"](version)
     metadata=json.loads((ROOT/"project.json").read_text())

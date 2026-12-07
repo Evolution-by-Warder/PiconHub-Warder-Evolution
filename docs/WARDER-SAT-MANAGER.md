@@ -1,3 +1,12 @@
+## SAT manažér je dátová cesta bez IPK
+
+Scan Engine, adaptéry, spracovanie grafík, MASTER V9, ZIPy, katalógy, recent_black,
+registre, checkpointy a dokumentácia nikdy nespúšťajú zostavenie IPK. Rozsah
+kontroly dát a trieda inštalovaného softvéru sa posudzujú nezávisle. Zdrojové,
+dátové a bezpečnostné kontroly ostávajú aktívne. Výstup Scan Engine označuje
+`no_ipk_build: true`, existujúci publikačný mechanizmus dát sa nemení.
+Podrobnosti sú v [záväzných pravidlách](../AGENTS.md).
+
 ## 5. 12. 2026 — Aktuálne pravidlá verejných SAT zdrojov
 
 **Tento oddiel nahrádza staršie obmedzenie na autora Azzurra a vlákno 157954.** Existujúci jediný SAT manažér môže ako neprihlásený hosť čítať relevantné verejné témy LinuxSat-Support a získať potrebné verejné originály od všetkých autorov cez natívny Cloud Browser a `downloadMedia`. Bez účtu, Secrets, CAPTCHA či obchádzania oprávnení fóra. GitHub Actions nepripájajú ani nesťahujú LinuxSat prílohy. RSS je len navigácia a filter nerozhoduje podľa autora alebo ID vlákna. Picons per piece, 157954 a ďalšie aktuálne relevantné témy sleduj podľa posledného úplného postového inventára. Verejné materiály o satelitných retransmisiách talianskeho DTT na 9°E/5°W sú v rozsahu, nie čisto pozemný obsah ani IPTV. Zmazané posty nerekonštruuj. Pri každom novom relevantnom origináli zapíš URL, autora, ID príspevku a prílohy, formát, rozmery alebo počet kontrolovaných členov, dĺžku a celý SHA-256. Overenie prístupu alebo získanie súboru na posúdenie neudeľuje práva na šírenie.

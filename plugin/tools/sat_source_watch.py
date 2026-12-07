@@ -371,6 +371,7 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
         "manager": "Warder SAT Picon Manager",
         "status": "READ_ONLY_SOURCE_COMPARISON",
         "no_picon_publication": True,
+        "no_ipk_build": True,
         "sources": [],
     }
     for source in active_sources(config, reviewed):
