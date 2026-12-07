@@ -366,12 +366,11 @@ class DttItaliaBuiltinRelease(unittest.TestCase):
                 exporter.verify_sat_changes(
                     "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
                     {}, current, approval, folder), set(names))
+            bad_namespace = names[0].replace("EEEE0000", "1040000")
             with self.assertRaisesRegex(ValueError, "namespace"):
                 exporter.verify_sat_changes(
                     "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
-                    {}, current,
-                    {names[0].replace("EEEE0000", "1040000"): approval[names[0]]},
-                    folder)
+                    {}, current, {bad_namespace: approval[names[0]]}, folder)
             with self.assertRaisesRegex(ValueError, "category"):
                 exporter.verify_sat_changes(
                     "DTT_UNKNOWN", dict(kind="dvb-t", position="dtt"),
