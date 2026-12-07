@@ -318,5 +318,76 @@ class BuiltinReceiptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exporter.validate_builtin_receipt([row,row], manifest, request, ref)
 
+
+class DttItaliaBuiltinRelease(unittest.TestCase):
+    def test_exact_dtt_namespace_and_nine_variant_integrity(self):
+        import hashlib
+        import io
+        import tempfile
+        import zipfile
+        from unittest.mock import patch
+
+        names = ("1_0_19_3F5_10E1_217C_EEEE0000_0_0_0.png",
+                 "1_0_19_409_10E1_217C_EEEE0000_0_0_0.png")
+        sizes = exporter.SAT_SIZES
+        families = exporter.SAT_FAMILIES
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            approval = {}
+            previous = {}
+            current = {}
+            for size in sizes:
+                w, h = map(int, size.split("x"))
+                data = (b"\\x89PNG\\r\\n\\x1a\\n\\x00\\x00\\x00\\rIHDR"
+                        + __import__("struct").pack(">II", w, h) + b"test")
+                png_hash = hashlib.sha256(data).hexdigest()
+                for name in names:
+                    approval.setdefault(name, {}).setdefault(size, {})
+                    for family in families:
+                        approval[name][size][family] = png_hash
+                for family in families:
+                    raw = io.BytesIO()
+                    with zipfile.ZipFile(raw, "w") as archive:
+                        for name in names:
+                            archive.writestr(name, data)
+                    payload = raw.getvalue()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    (folder / (digest + ".zip")).write_bytes(payload)
+                    current[("DTT_ITALIA", family, size)] = dict(
+                        filename=digest + ".zip", bytes=len(payload), sha256=digest,
+                        resolution=size, selector_id="DTT_ITALIA", png_count=2)
+            with self.assertRaisesRegex(ValueError, "incorrect"):
+                bad = copy.deepcopy(approval)
+                bad[names[0]]["50x30"]["channel-black"] = "0"*64
+                exporter.verify_sat_changes(
+                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                    {}, current, bad, folder)
+            self.assertEqual(
+                exporter.verify_sat_changes(
+                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                    {}, current, approval, folder), set(names))
+            with self.assertRaisesRegex(ValueError, "namespace"):
+                exporter.verify_sat_changes(
+                    "DTT_ITALIA", dict(kind="dvb-t", position="dtt"),
+                    {}, current,
+                    {names[0].replace("EEEE0000", "1040000"): approval[names[0]]},
+                    folder)
+            with self.assertRaisesRegex(ValueError, "category"):
+                exporter.verify_sat_changes(
+                    "DTT_UNKNOWN", dict(kind="dvb-t", position="dtt"),
+                    {}, {}, approval, folder)
+
+    def test_rejects_mismatched_selector_kind(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            base = {"packages": [], "parts": []}
+            request = {"selectors": [dict(selector_id="DTT_ITALIA", state="READY",
+                                          catalogue_kind="sat-tv", approved_pngs={},
+                                          orbital_position="dtt")]}
+            with self.assertRaisesRegex(ValueError, "category"):
+                exporter.prepare_builtin(base, request, "a"*40, Path(work),
+                                         lambda *args: None, fetch=lambda *args: b"")
+
+
 if __name__ == '__main__':
     unittest.main()
