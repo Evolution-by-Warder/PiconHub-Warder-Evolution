@@ -4684,6 +4684,50 @@
       "release_created": false,
       "manifest_changed": false,
       "followup": "Keep this verified delta. Do not retry production until an authorised existing WARDER SIMPLE route can deliver this built-in terrestrial selector. Do not substitute 90E, start a new workflow, or move existing source checkpoints."
+    },
+    "completion_20261207": {
+      "status": "STAGED_READERS_CANDIDATES_AND_PRODUCTION_PENDING",
+      "reader_source": {
+        "pull_request": "https://github.com/Evolution-by-Warder/Trezor/pull/128",
+        "head": "3218642dc2b93ff88adc3ae1eeb4fd8a932e520c",
+        "merge": "7ee36e68497ee82462dfdcae0f2c89ce27f98cf6",
+        "required_ci": "https://github.com/Evolution-by-Warder/Trezor/actions/runs/47902788600"
+      },
+      "publisher": {
+        "pull_request": "https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/pull/150",
+        "head": "be3fa06a2600b48aedeb8f568163517bcba99ca9",
+        "source_fixes": [
+          "Read the real DTT Italia base row identity from warder_key when orbital_position is absent",
+          "Accept only the two exact terrestrial namespaces already present in the DTT Italia catalogue, EEEE0000 and EEEE0272",
+          "Correct literal PNG fixture escape bytes"
+        ],
+        "server_ci": "PENDING AT CHECKPOINT"
+      },
+      "candidate_input": {
+        "pull_request": "https://github.com/Evolution-by-Warder/Trezor/pull/129",
+        "head": "07620d1d5f914d24c70278c1050db0bc32a498e0",
+        "versions": {
+          "FullHDGlass": "1.0.129",
+          "PiconHub": "0.1.66"
+        },
+        "private_assets_verified": false,
+        "physical_acceptance": false,
+        "existing_workflow_only": true
+      },
+      "verification": {
+        "client_regressions_passed": 8,
+        "client_optional_independent_exporter_test_skipped": 1,
+        "publisher_regressions_passed": 16,
+        "existing_candidate_archives_rebuilt": false,
+        "candidate_zip_sha256_crc_passed": 9,
+        "prior_pngs_preserved": 3132,
+        "added_pngs": 18,
+        "real_input_staging_receipt_verified": true,
+        "recent_black_proof": "two Videonovara entries followed by previous four, offline projection, not physical receiver"
+      },
+      "live_production_changed": false,
+      "ci_trigger": "Reopened unchanged existing PRs after GitHub Actions had no runs. Trezor #128's warder-obsah subsequently completed successfully; never substitute local checks for required server CI.",
+      "next": "Wait for exact-head checks and merge publisher and candidate input PRs through ordinary rules. Build private inputs using Trezor #24, verify receipt and private Asset IDs, get physical acceptance before signing or activating reader/data releases."
     }
   }
 }
