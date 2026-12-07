@@ -4686,7 +4686,7 @@
       "followup": "Keep this verified delta. Do not retry production until an authorised existing WARDER SIMPLE route can deliver this built-in terrestrial selector. Do not substitute 90E, start a new workflow, or move existing source checkpoints."
     },
     "completion_20261207": {
-      "status": "STAGED_READERS_CANDIDATES_AND_PRODUCTION_PENDING",
+      "status": "SOURCE_AND_PUBLISHER_MERGED_PRIVATE_INPUT_BLOCKED",
       "reader_source": {
         "pull_request": "https://github.com/Evolution-by-Warder/Trezor/pull/128",
         "head": "3218642dc2b93ff88adc3ae1eeb4fd8a932e520c",
@@ -4701,7 +4701,13 @@
           "Accept only the two exact terrestrial namespaces already present in the DTT Italia catalogue, EEEE0000 and EEEE0272",
           "Correct literal PNG fixture escape bytes"
         ],
-        "server_ci": "PENDING AT CHECKPOINT"
+        "server_ci": "SUCCESS",
+        "merge": "5729675835db52ac622e36a514fefa1be975e8e3",
+        "runs": [
+          "https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/actions/runs/47904231145",
+          "https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/actions/runs/47904231637",
+          "https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/actions/runs/47904231445"
+        ]
       },
       "candidate_input": {
         "pull_request": "https://github.com/Evolution-by-Warder/Trezor/pull/129",
@@ -4712,7 +4718,13 @@
         },
         "private_assets_verified": false,
         "physical_acceptance": false,
-        "existing_workflow_only": true
+        "existing_workflow_only": true,
+        "merge": "7314562db5e0ac90ef051243f31ea1311394f0e6",
+        "required_ci": "https://github.com/Evolution-by-Warder/Trezor/actions/runs/47904417219",
+        "command_comment_id": 7494173708,
+        "run": "https://github.com/Evolution-by-Warder/Trezor/actions/runs/47904874357",
+        "result": "SKIPPED",
+        "detail": "The eligible candidate-input job was skipped on the issue-comment run. Both required versioned private input tags were absent. All production and signature conditions were preserved. Available GitHub connector cannot dispatch a workflow, and gh is not authenticated in this execution environment."
       },
       "verification": {
         "client_regressions_passed": 8,
@@ -4726,8 +4738,8 @@
         "recent_black_proof": "two Videonovara entries followed by previous four, offline projection, not physical receiver"
       },
       "live_production_changed": false,
-      "ci_trigger": "Reopened unchanged existing PRs after GitHub Actions had no runs. Trezor #128's warder-obsah subsequently completed successfully; never substitute local checks for required server CI.",
-      "next": "Wait for exact-head checks and merge publisher and candidate input PRs through ordinary rules. Build private inputs using Trezor #24, verify receipt and private Asset IDs, get physical acceptance before signing or activating reader/data releases."
+      "ci_trigger": "Reopened the same PRs at their exact pending HEADs. GitHub Actions subsequently passed the Trezor warder-obsah and publisher CI. PiconHub #150 was merged via the existing approved-scope automation.",
+      "next": "From the existing authenticated workstation, dispatch warder-central.yml on protected Trezor main with operation=picon-candidate-input. Verify both private Asset IDs and read-back hashes, then stage formal candidates and await actual physical acceptance. Never activate Videonovara before compatible signed releases, and reuse the verified archive bytes."
     }
   }
 }
