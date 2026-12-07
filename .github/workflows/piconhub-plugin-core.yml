@@ -54,6 +54,12 @@ jobs:
           python-version: '3.11'
       - name: Build approved IPK
         run: python3 plugin/tools/build_ipk.py --output plugin/build --revision "$GITHUB_SHA"
+      - name: Check the real archive after the approved build
+        run: |
+          set -euo pipefail
+          for package in plugin/build/*.ipk; do
+            test "$(ar t "$package" | paste -sd ' ' -)" = "debian-binary control.tar.gz data.tar.gz"
+          done
       - name: Preserve development package
         uses: actions/upload-artifact@v4
         with:

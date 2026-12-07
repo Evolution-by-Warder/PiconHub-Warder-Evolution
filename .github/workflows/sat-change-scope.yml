@@ -47,7 +47,7 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               tools/extend-manager-catalogue.py|tools/test_manager_production_projection.py|reports/sat-manager/*|plugin/tools/*source_watch.py|plugin/tests/test_*source_watch.py|plugin/tests/test_sat_package_index.py|docs/WARDER-SAT-MANAGER.md|plugin/tools/warder_ipk_policy.py|plugin/tests/test_warder_ipk_policy.py) sat=true ;;
-              .github/workflows/satellite-selectors-release.yml|.github/workflows/sat-change-scope.yml|.github/workflows/piconhub-plugin-core.yml|.github/workflows/verify-openpli-compatibility.yml) ;;
+              AGENTS.md|.github/workflows/satellite-selectors-release.yml|.github/workflows/sat-change-scope.yml|.github/workflows/piconhub-plugin-core.yml|.github/workflows/verify-openpli-compatibility.yml) ;;
               *) other=true ;;
             esac
           done < "$RUNNER_TEMP/sat-paths"
