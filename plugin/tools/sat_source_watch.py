@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "reports/sat-manager/sources.json"
 STATE = ROOT / "reports/sat-manager/source-watch-state.json"
+LINUXSAT_ID = "linuxsat-e2-picons-forum"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 CANDIDATE_EXT = {".png", ".svg", ".tv", ".radio", ".xml", ".csv", ".json", ".txt"}
@@ -31,6 +33,22 @@ def read_json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Expected object: " + str(path))
     return value
+
+
+def write_checkpoint(path: Path, state: dict) -> None:
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix="." + path.name + "-", delete=False) as out:
+            temp = Path(out.name)
+            json.dump(state, out, indent=2, ensure_ascii=False)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def supplemental_sources(config):
@@ -65,6 +83,9 @@ def validate(config: dict, state: dict) -> None:
             if (sid != "linuxsat-e2-picons-forum" or item.get("url") != RSS_URL
                     or baseline.get("url") != RSS_URL):
                 raise ValueError("Untrusted LinuxSat RSS source: " + sid)
+            minimum = item.get("server_min_interval_seconds", 0)
+            if type(minimum) not in (int, float) or not 0 <= minimum < float("inf"):
+                raise ValueError("Invalid LinuxSat published server minimum")
             old_sha = baseline.get("index_sha256")
             if old_sha is not None and not re.fullmatch(r"[0-9a-f]{64}", old_sha):
                 raise ValueError("Invalid LinuxSat RSS checkpoint")
@@ -283,6 +304,8 @@ def annotate_coverage(config, state, report, reviewed=None):
                     result, reason = "SKIP", "Complete prior content review matches this exact inventory and scope"
                 else:
                     result, reason = answer["result"], answer["scope"]
+        elif kind == "rss-forum" and row["status"].startswith("LINUXSAT_"):
+            result, reason = "BLOCKED", "Forum request deferred; resume from the recorded cursor"
         elif kind == "rss-forum" and sid in reviewed:
             answer = content_review(row, reviewed[sid])
             forum_review(baseline, answer)
@@ -314,8 +337,35 @@ def annotate_coverage(config, state, report, reviewed=None):
     return report
 
 
+def scan_linuxsat(source, entry, save_checkpoint, make_policy=None):
+    from linuxsat_source_watch import AccessPolicy, LinuxSatDeferred, scan_source
+
+    access = entry.setdefault("access", {})
+    policy = (make_policy or AccessPolicy)(access, source.get("server_min_interval_seconds", 0))
+    try:
+        # Preserve evidence immediately, including when a later source fails.
+        row = scan_source(source, entry, policy=policy)
+    except LinuxSatDeferred as exc:
+        row = {"id": source["id"], "url": source["url"], "status": exc.status,
+               "previous_sha": entry.get("index_sha256"), "current_sha": None,
+               "candidates": [], "changed_path_count": 0}
+        if exc.status == "LINUXSAT_SERVER_INTERVAL":
+            row["not_before"] = access["last_finished"] + policy.minimum
+        elif access.get("not_before"):
+            row["not_before"] = access["not_before"]
+        row["retry_this_cycle"] = exc.retry_this_run
+    finally:
+        save_checkpoint()
+    if entry.get("content_resume_cursor"):
+        row["content_resume_cursor"] = entry["content_resume_cursor"]
+    if entry.get("partial_content_evidence"):
+        row["partial_content_evidence"] = entry["partial_content_evidence"]
+    return row
+
+
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
-         fetch_package_index=read_package_index, reviewed=None) -> dict:
+         fetch_package_index=read_package_index, reviewed=None, *, save_checkpoint=lambda: None,
+         linuxsat_policy=None) -> dict:
     report = {
         "schema": 1,
         "manager": "Warder SAT Picon Manager",
@@ -342,10 +392,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                 from satdigitalne_source_watch import scan_source
             elif source["kind"] == "site-index":
                 from gioppygio_source_watch import scan_source
-            else:
-                from linuxsat_source_watch import scan_source
             try:
-                row = scan_source(source, state["sources"][sid])
+                if source["kind"] == "rss-forum":
+                    row = scan_linuxsat(source, state["sources"][sid], save_checkpoint, linuxsat_policy)
+                else:
+                    row = scan_source(source, state["sources"][sid])
             except (ValueError, KeyError, urllib.error.HTTPError, urllib.error.URLError,
                     TimeoutError, OSError, RuntimeError) as exc:
                 row = {
@@ -353,6 +404,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                     "current_sha": None, "status": "SOURCE_ERROR_NO_ADVANCE",
                     "error": str(exc)[:250], "candidates": [], "changed_path_count": 0,
                 }
+                if source["kind"] == "rss-forum":
+                    entry = state["sources"][sid]
+                    for key in ("content_resume_cursor", "partial_content_evidence"):
+                        if key in entry:
+                            row[key] = entry[key]
             report["sources"].append(row)
             continue
         previous = state["sources"][sid]["head_sha"]
@@ -409,14 +465,42 @@ def main() -> int:
                         help="JSON reviews keyed by source ID and bound to the exact observed revisions")
     parser.add_argument("--advance", action="store_true",
                         help="Explicitly acknowledge reviewed source changes; not an automatic publication")
+    parser.add_argument("--linuxsat-progress", type=Path,
+                        help="Record a guest browser observation and its next unreviewed cursor; no network")
     args = parser.parse_args()
+    if args.linuxsat_progress and (args.advance or args.validate_only or args.content_review or args.output):
+        parser.error("--linuxsat-progress is standalone; it does not scan or advance baselines")
     config, state = read_json(args.config), read_json(args.state)
     validate(config, state)
     if args.validate_only:
         print(f"VALID_CONFIG: {len(config['sources'])} core sources and "
               f"{len(supplemental_sources(config))} supplemental sources; no content scan")
         return 0
-    result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None)
+    if args.linuxsat_progress:
+        from linuxsat_source_watch import AccessPolicy, LinuxSatDeferred, record_content_progress
+
+        entry = state["sources"][LINUXSAT_ID]
+        policy = AccessPolicy(entry.setdefault("access", {}))
+        progress = read_json(args.linuxsat_progress)
+        try:
+            record_content_progress(entry, progress, policy)
+        except LinuxSatDeferred as exc:
+            write_checkpoint(args.state, state)
+            print(exc.status)
+            return 2
+        write_checkpoint(args.state, state)
+        return 0
+    before = json.dumps(state["sources"][LINUXSAT_ID], sort_keys=True)
+
+    def save_linuxsat():
+        nonlocal before
+        current = json.dumps(state["sources"][LINUXSAT_ID], sort_keys=True)
+        if current != before:
+            write_checkpoint(args.state, state)
+            before = current
+
+    result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None,
+                  save_checkpoint=save_linuxsat)
     payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -435,6 +519,7 @@ def main() -> int:
                 entry = state["sources"][row["id"]]
                 if kind == "rss-forum":
                     entry["content_checkpoint"] = row["content_review"]
+                    entry.pop("content_resume_cursor", None)
                 if kind in ("http-index", "site-index", "rss-forum") and row["current_sha"]:
                     state["sources"][row["id"]]["index_sha256"] = row["current_sha"]
                     state["sources"][row["id"]]["snapshot"] = row["snapshot"]
@@ -443,7 +528,7 @@ def main() -> int:
                 elif kind in ("git", "package-index"):
                     state["sources"][row["id"]]["head_sha"] = row["current_sha"]
                 state["sources"][row["id"]]["content_review"] = row["content_review"]
-            args.state.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            write_checkpoint(args.state, state)
             print("ACKNOWLEDGED: " + str(len(changed)) + " source checkpoint(s); no picons published", file=sys.stderr)
     return 0 if result["safe_to_advance_after_explicit_review"] else 2
 
