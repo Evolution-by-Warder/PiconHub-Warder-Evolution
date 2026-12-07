@@ -58,9 +58,9 @@ def software_path(path, product, central=False):
     else:
         runtime = {
             "GSU": ("plugin/src/GlassSysUtil/",),
-            "Radio": ("plugin/src/WarderRadio/",),
-            "YouTube": ("plugin/src/WarderYouTube/",),
-            "PiconHub": ("plugin/src/WarderPiconHub/",),
+            "Radio": ("plugin/src/WarderRadio/", "src/WarderRadio/"),
+            "YouTube": ("plugin/src/WarderYouTube/", "plugin/Plugins/"),
+            "PiconHub": ("plugin/src/WarderPiconHub/", "plugin/src/PiconHubWarderEvolution/"),
         }
         roots = runtime[product] + ("plugin/src/Plugins/", "plugin/src/Components/",
                  "plugin/src/Tools/", "plugin/native/", "native/", "src/Plugins/",
