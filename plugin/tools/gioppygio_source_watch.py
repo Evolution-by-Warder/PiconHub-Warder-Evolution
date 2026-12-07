@@ -78,12 +78,12 @@ def fetch_page() -> bytes:
     return result
 
 
-def fetch_metadata(name: str) -> dict[str, str]:
+def fetch_metadata(name: str, access=None) -> dict[str, str]:
     if not ZIP_NAME.fullmatch(name):
         raise ValueError("Unexpected SAT zip filename")
     url = "https://gioppygio.it/picons/220x132/" + urllib.parse.quote(name)
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    with opener().open(request, timeout=25) as response:
+    with (opener().open(request, timeout=25) if access is None else access.open(request, timeout=25)) as response:
         if urllib.parse.urlsplit(response.geturl()).hostname != ALLOWED_HOST:
             raise ValueError("GioppyGio archive redirected away from allowlisted host")
         meta = {
@@ -99,12 +99,18 @@ def fetch_metadata(name: str) -> dict[str, str]:
 
 
 def scan_source(source: dict, baseline: dict, read_html=fetch_page,
-                read_metadata=fetch_metadata) -> dict:
+                read_metadata=fetch_metadata, *, access=None) -> dict:
     if (source.get("url") != CATALOG_URL
             or baseline.get("url") != CATALOG_URL):
         raise ValueError("GioppyGio URL not allowlisted")
-    archives = find_archives(read_html())
-    meta = {name: read_metadata(name) for name in archives}
+    if access is None:
+        archives = find_archives(read_html())
+        meta = {name: read_metadata(name) for name in archives}
+    else:
+        archives = access.snapshot("catalogue", lambda: access.conditional(
+            CATALOG_URL, {"User-Agent": USER_AGENT}, find_archives, limit=MAX_HTML_BYTES))
+        meta = {name: access.snapshot("head:" + name, lambda n=name: fetch_metadata(n, access))
+                for name in archives}
     snapshot = {"archive_names": list(archives), "archive_head_metadata": meta}
     current = hashlib.sha256(json.dumps(
         snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False

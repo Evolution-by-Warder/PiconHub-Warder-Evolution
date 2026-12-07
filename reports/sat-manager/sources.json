@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "manager": "Warder SAT Picon Manager",
-  "as_of": "2026-12-05",
-  "period": "one existing SAT manager run every 14 days",
+  "as_of": "2026-12-07",
+  "period": "one existing SAT manager, every Thursday 08:00 Europe/Bratislava",
   "policy": {
     "mode": "read_only_source_watch_with_separate_reviewed_acquisition",
     "archive_first": "Exclude existing archived_nonprogram_references 75 before any candidate processing",
@@ -27,7 +27,8 @@
       "current official broadcaster original",
       "verified permissible supplemental original"
     ],
-    "supplemental_monitoring": "Recurring technical, regional, community and news sources need a current content receipt. Targeted artwork databases are only included when queried for a named candidate. A planned event is never an active reference. FlySat is excluded."
+    "supplemental_monitoring": "Recurring technical, regional, community and news sources need a current content receipt. Targeted artwork databases are only included when queried for a named candidate. A planned event is never an active reference. FlySat is excluded.",
+    "adaptive_scan": "One shared policy per source and host. Conditional discovery is not content proof. Persist deferred work in source-watch-state.json on the existing manager run."
   },
   "sources": [
     {
@@ -180,11 +181,12 @@
       "source_group": "linuxsat-community",
       "url": "https://www.linuxsat-support.com/thread-list-rss-feed/19/",
       "board_url": "https://www.linuxsat-support.com/board/19-enigma2-picons/",
-      "server_min_interval_seconds": 0,
       "include_paths": [
         "/thread/"
       ],
-      "notes": "RSS records public topic changes, not post bodies, attachments, DVB identity or rights. Review public relevant SAT posts and obtain new needed public attachments of any contributor in the same scheduled manager native Cloud Browser as guest. Do not retry GitHub Actions for attachments. Prefer conditional RSS and changed topic lists. Resume from the last incomplete content cursor without rereading verified pages or attachment IDs. Keep 2–3 seconds between sequential requests when healthy, back off on pressure, respect known server minimum and Retry-After, and defer recurrent 429 to the next existing cycle. Record exact post/attachment IDs and SHA-256, live DVB proof and rights separately. Keep relevant 9E/5W Italian DTT SAT relay signals, ignore IPTV and purely terrestrial topics. GioppyGio forum and direct archives are one origin. See source-watch-state.json#source_expansion_20261205. Older Azzurra-only acquisition decisions are superseded."
+      "notes": "RSS records public topic changes, not post bodies, attachments, DVB identity or rights. Review public relevant SAT posts and obtain new needed public attachments of any contributor in the same scheduled manager native Cloud Browser as guest. Do not retry GitHub Actions for attachments. Work from the last complete content checkpoint, record exact post/attachment IDs and SHA-256, live DVB proof and rights separately. Keep relevant 9E/5W Italian DTT SAT relay signals, ignore IPTV and purely terrestrial topics. GioppyGio forum and direct archives are one origin. See source-watch-state.json#source_expansion_20261205. Older Azzurra-only acquisition decisions are superseded. Use the common Scan Engine request policy for RSS and issue/record each guest browser request via its content interface. Record only public verified receipts, not an assumed complete browser scan.",
+      "initial_interval_seconds": 2.5,
+      "server_min_interval_seconds": 0
     }
   ],
   "historical_exclusions": [
@@ -337,6 +339,41 @@
       "cadence": "targeted",
       "priority": "targeted",
       "incremental": "Exact channel file identity; confirm EPS/AI provenance, date and distribution rights without running external files."
+    },
+    {
+      "id": "vhannibal",
+      "name": "vhannibal",
+      "kind": "editorial-content",
+      "cadence": "each-cycle",
+      "role": "technical",
+      "url": "https://www.vhannibal.net/",
+      "incremental": "Stable public navigation, conditional request; actual DVB content evidence separate. Previously probed by the same CI job."
+    },
+    {
+      "id": "kingofsat-hotbird",
+      "name": "kingofsat-hotbird",
+      "kind": "editorial-content",
+      "cadence": "each-cycle",
+      "role": "technical",
+      "url": "https://en.kingofsat.net/pos-13.0E",
+      "incremental": "Stable public navigation, conditional request; actual DVB content evidence separate. Previously probed by the same CI job."
+    },
+    {
+      "id": "lyngsat-hotbird",
+      "name": "lyngsat-hotbird",
+      "kind": "editorial-content",
+      "cadence": "each-cycle",
+      "role": "technical",
+      "url": "https://www.lyngsat.com/Hotbird-13F-13G.html",
+      "incremental": "Stable public navigation, conditional request; actual DVB content evidence separate. Previously probed by the same CI job."
     }
-  ]
+  ],
+  "scan_engine": {
+    "default_interval_seconds": 0.15,
+    "max_inline_gap_seconds": 3,
+    "slow_response_seconds": 3,
+    "backoff_seconds": 60,
+    "retries_per_cycle": 1,
+    "editorial_discovery": true
+  }
 }

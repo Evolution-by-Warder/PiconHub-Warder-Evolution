@@ -103,14 +103,14 @@ def fetch_catalogue() -> bytes:
     return document
 
 
-def fetch_archive_head(name: str) -> dict[str, str]:
+def fetch_archive_head(name: str, access=None) -> dict[str, str]:
     if not FILENAME_RE.fullmatch(name):
         raise ValueError("Unsafe external archive filename")
     url = CATALOG_URL + urllib.parse.quote(name)
     request = urllib.request.Request(
         url, method="HEAD", headers={"User-Agent": USER_AGENT}
     )
-    with open_safe(request) as response:
+    with (open_safe(request) if access is None else access.open(request)) as response:
         if urllib.parse.urlsplit(response.geturl()).hostname != ALLOWED_HOST:
             raise ValueError("Archive escaped host allowlist")
         meta = {
@@ -123,7 +123,7 @@ def fetch_archive_head(name: str) -> dict[str, str]:
     return meta
 
 
-def archive_digest(name, expected_length, budget):
+def archive_digest(name, expected_length, budget, access=None):
     if not FILENAME_RE.fullmatch(name):
         raise ValueError("Unsafe external archive filename")
     limit = min(MAX_ARCHIVE_BYTES, budget)
@@ -131,7 +131,7 @@ def archive_digest(name, expected_length, budget):
         raise ValueError("Archive exceeds transfer budget")
     request = urllib.request.Request(CATALOG_URL + urllib.parse.quote(name),
                                      headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-    with open_safe(request) as response:
+    with (open_safe(request) if access is None else access.open(request)) as response:
         length = response.headers.get("Content-Length", "")
         if (response.status != 200 or response.headers.get("Content-Range")
                 or response.headers.get("Content-Encoding", "identity") != "identity"
@@ -164,39 +164,29 @@ def archive_digest(name, expected_length, budget):
 
 def scan_source(source: dict, baseline: dict,
                 read_catalogue=fetch_catalogue,
-                read_head=fetch_archive_head, read_digest=archive_digest) -> dict:
+                read_head=fetch_archive_head, read_digest=archive_digest, *, access=None) -> dict:
     if source["url"] != CATALOG_URL or baseline["url"] != CATALOG_URL:
         raise ValueError("Unexpected SAT feed URL")
-    document = read_catalogue()
+    if access is None:
+        document = read_catalogue()
+    else:
+        def parse_catalogue(body):
+            catalog_names(body)
+            return body.decode("latin-1")
+        document = access.snapshot("catalogue", lambda: access.conditional(
+            CATALOG_URL, {"User-Agent": USER_AGENT}, parse_catalogue, limit=MAX_HTML)).encode("latin-1")
     names = catalog_names(document)
     selected = requested_archives(names)
     metadata = {}
     for key, filename in selected.items():
         try:
-            head = read_head(filename)
+            head = (read_head(filename) if access is None else access.snapshot(
+                "head:" + filename, lambda: fetch_archive_head(filename, access)))
         except urllib.error.HTTPError as error:
             if error.code not in (405, 501):
                 raise
             head = {"head_unavailable": str(error.code)}
         metadata[key] = {"filename": filename, **head}
-    unavailable = [key for key, item in metadata.items()
-                   if not item.get("etag") and not item.get("last_modified")]
-    missing_head = len(unavailable)
-    consumed = 0
-    digest_errors = {}
-    for key in unavailable:
-        item = metadata[key]
-        try:
-            checksum, size = read_digest(item["filename"], item.get("content_length"), MAX_CYCLE_BYTES - consumed)
-        except (http.client.HTTPException, OSError, ValueError) as error:
-            digest_errors[key] = str(error)[:160]
-            # A failed transfer can consume an unknown number of bytes.
-            # Stop the fallback for this cycle to keep the total bounded.
-            break
-        item["content_sha256"] = checksum
-        item["content_length"] = str(size)
-        consumed += size
-    unavailable = [key for key in unavailable if "content_sha256" not in metadata[key]]
     # Pair dates only with a unique, local filename occurrence in an index row.
     visible_dates = {}
     pattern = r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?!\d)"
@@ -209,6 +199,43 @@ def scan_source(source: dict, baseline: dict,
         if len(found) == 1:
             visible_dates.setdefault(found[0], set()).update(dates)
     index_dates = {name: next(iter(dates)) for name, dates in visible_dates.items() if len(dates) == 1}
+    unavailable = [key for key, item in metadata.items()
+                   if not item.get("etag") and not item.get("last_modified")]
+    missing_head = len(unavailable)
+    consumed = 0
+    digest_errors = {}
+    prior = baseline.get("last_discovery") or {}
+    previous_snapshot = prior.get("snapshot") or baseline.get("snapshot") or {}
+    same_catalogue = prior.get("html_sha256") == hashlib.sha256(document).hexdigest()
+    for key in unavailable:
+        item = metadata[key]
+        old = previous_snapshot.get("representative_archive_metadata", {}).get(key, {})
+        filename = item["filename"]
+        if (access is not None and same_catalogue and old.get("filename") == filename
+                and (old.get("content_sha256") or old.get("prior_content_sha256"))
+                and (not item.get("content_length") or item["content_length"] == old.get("content_length"))):
+            # No trustworthy archive validator: preserve prior evidence, but do not claim new coverage.
+            item["prior_content_sha256"] = old.get("content_sha256") or old["prior_content_sha256"]
+            digest_errors[key] = "Unchanged catalogue, no archive validator; previous bytes not downloaded again"
+            continue
+        if access is not None and same_catalogue:
+            digest_errors[key] = "Unchanged catalogue without archive validators; review rather than redownload"
+            continue
+        try:
+            size_hint = item.get("content_length")
+            budget = MAX_CYCLE_BYTES - consumed
+            checksum, size = (read_digest(filename, size_hint, budget) if access is None else
+                              access.snapshot("digest:" + filename, lambda:
+                                              list(archive_digest(filename, size_hint, budget, access))))
+        except (http.client.HTTPException, OSError, ValueError) as error:
+            digest_errors[key] = str(error)[:160]
+            # A failed transfer can consume an unknown number of bytes.
+            # Stop the fallback for this cycle to keep the total bounded.
+            break
+        item["content_sha256"] = checksum
+        item["content_length"] = str(size)
+        consumed += size
+    unavailable = [key for key in unavailable if "content_sha256" not in metadata[key]]
     snapshot = {
         "archive_names": names,
         "representative_archive_metadata": metadata,

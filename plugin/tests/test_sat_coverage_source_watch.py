@@ -84,7 +84,10 @@ class CoverageTest(unittest.TestCase):
         report = watch.scan(config, state, reviewed={"satbeams": pass_review, "commons": blocked})
         self.assertEqual(report["coverage_counts"], {"PASS": 1, "SKIP": 0, "BLOCKED": 1, "REVIEW": 0})
         self.assertFalse(report["safe_to_advance_after_explicit_review"])
-        self.assertEqual(state["sources"], {"satbeams": {}, "commons": {}})
+        self.assertFalse(any("content_review" in row or "index_sha256" in row
+                             for row in state["sources"].values()))
+        self.assertEqual(state["sources"]["satbeams"]["last_result"], "PASS")
+        self.assertEqual(state["sources"]["commons"]["last_result"], "BLOCKED")
 
     def test_supplemental_skip_needs_same_verified_inventory_and_scope(self):
         s = {"id": "test", "kind": "editorial-content"}
