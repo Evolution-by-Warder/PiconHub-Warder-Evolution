@@ -1,6 +1,8 @@
-# PiconHub 0.1.38 — ostrá prevádzka
+# PiconHub — ostrá prevádzka
 
-PiconHub 0.1.38
+Aktuálne stabilné vydanie: **0.1.65**. Pozri [prehľad vydania a kontrolný súčet](../docs/CURRENT-RELEASE.md). Verejná adresa pre staršie klienty zostáva kompatibilná; [PR #155](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/pull/155) zjednotil jej manifest s hlavným kanálom bez zmeny balíka.
+
+## Historický záznam: PiconHub 0.1.38
 
 Štyri nezávislé profily pre sťahovanie piconov. Každý si pamätá vlastné nastavenia satelitov a poskytovateľov, rozlíšenia, pozadia, režimu a cieľového priečinka. Na spracovanie možno označiť ľubovoľný jeden, dva, tri alebo všetky štyri profily.
 

@@ -36,12 +36,13 @@ PYTHONDONTWRITEBYTECODE=1 python3 picons/DAB/build_artwork.py
 PYTHONDONTWRITEBYTECODE=1 python3 picons/DAB/build_review.py
 python3 picons/DAB/build_packages.py --revision <40-character-artwork-commit>
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=plugin/src python3 -m unittest discover -s plugin/tests -v
-python3 plugin/tools/build_ipk.py --output plugin/build --revision <source-commit>
 ```
 
 `build_artwork.py` verifies frozen master/source hashes, fits logos proportionally and checks that master pixels outside the overlay remain exact. Contrast changes use explicit vector paths or alpha-connected component IDs; protected components and alpha remain unchanged. The package builder checks output hashes and produces repeatable ZIP bytes.
 
 Review follows `plugin/artwork/QUALITY.md`. `build_packages.py --approval <json>` requires `approved_master_v9: true`, an explicit owner confirmation and the exact SHA256 of `authentic-preview.json`. Only then can it generate `release.json` with status `verified`. Do not fabricate this approval or point production at previews. Asset ZIPs must already exist at the pinned commit before publishing the catalog.
+
+DAB artwork, reviews and ZIP catalog updates must not build or publish any IPK. A separately approved installed-software change follows the [project release policy](../../AGENTS.md).
 
 An IPK candidate includes the runtime code, not the logo sources, preview images or ZIP archives. Receiver testing of the new PiconHub candidate remains a separate validation step. The owner has confirmed radio picons display in both FullHDGlass infobars (27 October 2026).
 
