@@ -43,6 +43,7 @@ jobs:
         with:
           name: piconhub-OpenPLi-${{ matrix.upstream_ref }}
           path: /tmp/openpli-*.json
+          retention-days: 7
   regression:
     needs: scope
     if: needs.scope.outputs.data_only != 'true'
