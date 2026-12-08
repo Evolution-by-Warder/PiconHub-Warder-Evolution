@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only Vhannibal November 2026 audit. No upstream archives are redistributed."""
-import collections,datetime,hashlib,io,json,pathlib,re,urllib.request,zipfile
+import argparse,collections,datetime,hashlib,io,json,pathlib,re,urllib.request,zipfile
+from warder_authoring_sources import add_source_argument, resolve_source_root
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 OUT=ROOT/"reports/vhannibal-nov2026"
 URL="https://www.vhannibal.net/download_setting.php?action=download&id="
@@ -15,11 +16,16 @@ def members(data,depth=0):
    if name.lower().endswith(".zip") and depth<2:
     yield from members(blob,depth+1)
    else:yield name,blob
-def main():
- OUT.mkdir(parents=True,exist_ok=True)
+def local_index(source_root=None):
+ root=resolve_source_root(ROOT,source_root,default_minimum=8)
  local=collections.defaultdict(list)
- for p in (ROOT/"picons").glob("**/*.png"):
+ for p in (root/"picons").glob("**/*.png"):
   if p.parent.name in ("transparent","black","white"):local[p.name.upper()].append(p)
+ if not local:raise ValueError("The selected source tree contains no picons to compare")
+ return local
+def main(source_root=None):
+ local=local_index(source_root)
+ OUT.mkdir(parents=True,exist_ok=True)
  print("Local PNG references",len(local),flush=True)
  info={}
  for id,label in [(1,"vhannibal-picon-motor"),(5,"vhannibal-motor-settings")]:
@@ -62,4 +68,9 @@ def main():
  lines=["# Vhannibal November 2026 vs Warder PiconHub","","> Comparison only. No picons have been added, overwritten or published.","",f"- Source references: {len(names)}",f"- Already named in PiconHub: {len(shared)}",f"- New service-reference filenames: {len(added)}",f"- New filenames referenced by current Motor bouquets: {len(in_settings)}",f"- Same reference, different PNG bytes: {len(changed)} (not necessarily outdated)",f"- Existing Warder references lacking all three styles: {len(missing_styles)}","","## First 100 new references","",*["- "+x for x in added[:100]],"","## First 100 differing source images","",*["- "+x for x in changed[:100]],"","See audit.json for full lists. Existing artwork must not be replaced without visual review."]
  (OUT/"audit.md").write_text("\n".join(lines)+"\n")
  print("AUDIT",len(added),len(changed),"IN_BOUQUETS",len(in_settings),flush=True)
-if __name__=="__main__":main()
+if __name__=="__main__":
+ parser=argparse.ArgumentParser(description=__doc__)
+ add_source_argument(parser)
+ args=parser.parse_args()
+ try:main(args.source_root)
+ except ValueError as exc:parser.error(str(exc))
