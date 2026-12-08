@@ -4,7 +4,7 @@ Správca piconov Enigma2 pre OpenATV a OpenPLi.
 
 ## Aktuálne stabilné vydanie
 
-**0.1.65** · [GitHub vydanie](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.65) · [Stiahnuť IPK](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/download/v0.1.65/enigma2-plugin-extensions-piconhub_0.1.65_all.ipk).
+[Najnovšie stabilné vydanie PiconHubu a podpísaný IPK](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/latest).
 
 ## Čo plugin dokáže
 
@@ -55,6 +55,6 @@ Pokračovanie Warder Evolution na základe pôvodného PiconHubu a schválených
 
 ## Inštalácia
 
-[Stiahnuť PiconHub 0.1.65](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/download/v0.1.65/enigma2-plugin-extensions-piconhub_0.1.65_all.ipk)
+[Najnovšie stabilné vydanie PiconHubu](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/latest)
 
 Po inštalácii alebo aktualizácii reštartujte GUI.
