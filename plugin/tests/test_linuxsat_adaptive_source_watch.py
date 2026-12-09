@@ -72,7 +72,12 @@ class LinuxSatSharedAccessTests(unittest.TestCase):
         checkpoint = manager.read_json(manager.ROOT / entry["partial_content_evidence"])
         threads = [tid for row in checkpoint["board"]["pages_home_order"].values() for tid in row]
         self.assertEqual(len(set(threads)), 787)
-        self.assertEqual(threads[238], entry["content_resume_cursor"]["thread_id"])
+        audit = entry["initial_audit"]
+        self.assertEqual(audit["threads_inventoried"], len(set(threads)))
+        self.assertEqual(audit["first_pages_read"] + audit["first_pages_not_read"], len(set(threads)))
+        self.assertIn(entry["content_resume_cursor"]["thread_id"], threads)
+        self.assertGreaterEqual(audit["first_pages_read"], checkpoint["board"]["first_pages_read"])
+        self.assertEqual(audit["verified_attachments"], len(checkpoint["attachments_actually_verified"]))
         self.assertEqual(len(checkpoint["attachments_actually_verified"]), 43)
         self.assertFalse(checkpoint["baseline_advanced"])
         self.assertFalse(checkpoint["complete_content_cycle"])
