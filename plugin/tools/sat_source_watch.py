@@ -399,9 +399,76 @@ def editorial_signal(source, access):
     return access.conditional(url, {"User-Agent": "Warder-SAT-Picon-Source-Watch/2.0"}, parse)
 
 
+def revisit_deferred(sources, rows, scan_one, clock, sleep):
+    """Retry due work in order; wait briefly for internal pacing, never for a server limit."""
+    internal = "SOURCE_PACING_NO_ADVANCE"
+    idle_left = 12.0  # Total idle time across this run; not a per-source allowance.
+    resumes = {}
+    server_resumed = set()
+    history = {}
+    for source in sources:
+        sid = source["id"]
+        row = rows[sid]
+        if row.get("not_before") is not None:
+            history[sid] = [dict(event="deferred", at=row.get("deferred_at", clock()), status=row["status"],
+                                 not_before=row["not_before"],
+                                 **({"request": row["deferred_request"]} if "deferred_request" in row else {}))]
+    while True:
+        now = clock()
+        pending = []
+        for source in sources:
+            sid = source["id"]
+            row = rows[sid]
+            due = row.get("not_before")
+            if due is None:
+                continue
+            if resumes.get(sid, 0) >= 4:
+                row["defer_reason"] = "resume_budget_exhausted"
+            elif row["status"] != internal and sid in server_resumed:
+                row["defer_reason"] = "server_retry_budget_exhausted"
+            elif due <= now:
+                pending.append((due, source))
+            elif row["status"] == internal and due - now <= idle_left:
+                pending.append((due, source))
+            else:
+                row["defer_reason"] = ("internal_wait_budget_exhausted" if row["status"] == internal
+                                       else "server_window_pending")
+        if not pending:
+            break
+        due, source = min(pending, key=lambda pair: pair[0])
+        if due > now:
+            # Only internal pacing entries may reach this branch; re-evaluate all
+            # deadlines after sleeping so no server wait or out-of-order retry slips in.
+            gap = due - now
+            sleep(gap)
+            idle_left -= gap
+            if clock() <= now:
+                rows[source["id"]]["defer_reason"] = "clock_did_not_advance"
+                break
+            continue
+        sid = source["id"]
+        previous = rows[sid]
+        resumes[sid] = resumes.get(sid, 0) + 1
+        if previous["status"] != internal:
+            server_resumed.add(sid)
+        entry = dict(event="resume", at=now, previous_status=previous["status"], not_before=due)
+        if "deferred_request" in previous:
+            entry["request"] = previous["deferred_request"]
+        next_row = scan_one(source)
+        rows[sid] = next_row
+        entry.update(result=next_row["status"], finished_at=clock())
+        if "not_before" in next_row:
+            entry["next_not_before"] = next_row["not_before"]
+        if "deferred_request" in next_row:
+            entry["next_request"] = next_row["deferred_request"]
+        history[sid].append(entry)
+    for sid, events in history.items():
+        rows[sid]["retry_history"] = events
+
+
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
          fetch_package_index=read_package_index, reviewed=None, *, save_checkpoint=lambda: None,
-         access_factory=Access, clock=time.time) -> dict:
+         access_factory=Access, clock=time.time, queue_sleep=time.sleep) -> dict:
     report = {"schema": 1, "manager": "Warder SAT Picon Manager",
               "status": "READ_ONLY_SOURCE_COMPARISON", "no_picon_publication": True,
         "no_ipk_build": True, "sources": []}
@@ -488,7 +555,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                              ((reviewed or {}).get(sid) or {}).get("result") == "BLOCKED")):
                 entry["last_successful_scan"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
         except Deferred as exc:
-            row.update(status=str(exc), not_before=exc.not_before)
+            row.update(status=str(exc), not_before=exc.not_before, deferred_at=clock())
+            if exc.request is not None:
+                row["deferred_request"] = exc.request
+            if exc.http_status is not None:
+                row["http_status"] = exc.http_status
         except (ValueError, KeyError, urllib.error.HTTPError, urllib.error.URLError,
                 OSError, RuntimeError, http.client.HTTPException) as exc:
             row.update(status="SOURCE_ERROR_NO_ADVANCE", error=str(exc)[:250])
@@ -499,13 +570,7 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
 
     sources = active_sources(config, reviewed)
     rows = {source["id"]: scan_one(source) for source in sources}
-    # Other sources and supplied content receipts were processed first; only retry
-    # already-due work. No timer, busy polling or waiting on Retry-After.
-    for source in sources:
-        sid = source["id"]
-        due = rows[sid].get("not_before")
-        if due is not None and due <= clock():
-            rows[sid] = scan_one(source)
+    revisit_deferred(sources, rows, scan_one, clock, queue_sleep)
     report["sources"] = [rows[source["id"]] for source in sources]
     report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED")
                                     for r in report["sources"])

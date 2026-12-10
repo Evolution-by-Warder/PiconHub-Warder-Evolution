@@ -169,6 +169,68 @@ class AdaptiveScanTests(unittest.TestCase):
             self.assertEqual(b["sources"][0]["coverage_status"], "BLOCKED")
             self.assertNotIn("content_checkpoint", recovered["sources"]["forum"])
 
+    def test_due_source_is_revisited_after_another_retry_makes_it_due(self):
+        clock = Clock()
+        start = clock.now
+        sources = [{"id": "early"}, {"id": "other"}]
+        rows = {
+            "early": {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": start + 5},
+            "other": {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": start},
+        }
+        visits = []
+        def check(source):
+            visits.append(source["id"])
+            clock.now += 6
+            return {"status": "CHECKED"}
+        watch.revisit_deferred(sources, rows, check, clock, clock.sleep)
+        self.assertEqual(visits, ["other", "early"])
+        self.assertEqual(clock.sleeps, [])
+        self.assertEqual(rows["early"]["retry_history"][-1]["result"], "CHECKED")
+        self.assertGreaterEqual(rows["early"]["retry_history"][-1]["at"], start + 5)
+
+    def test_scanner_waits_only_for_internal_pacing_and_records_exact_request(self):
+        clock = Clock()
+        start = clock.now
+        paced, limited = "https://paced.example/list", "https://limited.example/list"
+        config = {"scan_engine": {"editorial_discovery": True, "max_inline_gap_seconds": 3},
+                  "sources": [dict(id=sid, kind="editorial-content", url=url, cadence="each-cycle")
+                              for sid, url in (("paced", paced), ("limited", limited))]}
+        state = {"sources": {"paced": {"access": {"interval": 5, "last_finished": start}},
+                             "limited": {}}}
+        calls = []
+        def opener(request, timeout):
+            url = request.full_url
+            calls.append((url, clock.now))
+            if url == limited:
+                raise reject(url, 429, Retry_After=60)
+            return Response(url, b'<a href="/news/demo">Article</a>')
+        def factory(*args, **kwargs):
+            return Access(*args, **kwargs, sleep=clock.sleep, connect=opener)
+        result = watch.scan(config, state, access_factory=factory, clock=clock, queue_sleep=clock.sleep)
+        x, y = result["sources"]
+        self.assertEqual(calls, [(limited, start), (paced, start + 5)])
+        self.assertEqual(clock.sleeps, [5])
+        self.assertEqual(x["retry_history"][0]["request"], {"method": "GET", "url": paced})
+        self.assertEqual(x["retry_history"][1]["result"], "EDITORIAL_INDEX_ONLY")
+        self.assertEqual(y["http_status"], 429)
+        self.assertEqual(y["not_before"], start + 60)
+        self.assertEqual(y["defer_reason"], "server_window_pending")
+        self.assertFalse(result["complete_content_cycle"])
+
+    def test_pacing_wait_and_retry_are_bounded(self):
+        clock = Clock()
+        source = {"id": "repeat"}
+        rows = {"repeat": {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": clock.now + 2}}
+        def check(_):
+            return {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": clock.now + 2}
+        watch.revisit_deferred([source], rows, check, clock, clock.sleep)
+        self.assertEqual(clock.sleeps, [2] * 4)
+        self.assertEqual(rows["repeat"]["defer_reason"], "resume_budget_exhausted")
+        self.assertEqual(len(rows["repeat"]["retry_history"]), 5)
+        rows = {"repeat": {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": clock.now + 13}}
+        watch.revisit_deferred([source], rows, lambda _: self.fail("over budget"), clock, clock.sleep)
+        self.assertEqual(rows["repeat"]["defer_reason"], "internal_wait_budget_exhausted")
+
     def test_completed_operation_does_not_repeat_after_restart(self):
         clock = Clock()
         url = "https://other.example/file"
