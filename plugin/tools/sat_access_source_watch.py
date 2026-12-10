@@ -6,7 +6,7 @@ import math
 from http.client import HTTPException
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from zoneinfo import ZoneInfo
 
@@ -15,6 +15,8 @@ class Deferred(RuntimeError):
     def __init__(self, reason, not_before):
         super().__init__(reason)
         self.not_before = not_before
+        self.request = None
+        self.http_status = None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -137,8 +139,10 @@ class Access:
             self.save()
         # Even Retry-After: 0 is not a reason to spin after the server refused a request.
         if pressure or (status == 403 and until):
-            raise Deferred("SERVER_LIMIT_NO_ADVANCE" if status in (403, 429) else
-                           "SERVER_UNAVAILABLE_NO_ADVANCE", max(now, self.deadline(host)))
+            error = Deferred("SERVER_LIMIT_NO_ADVANCE" if status in (403, 429) else
+                             "SERVER_UNAVAILABLE_NO_ADVANCE", max(now, self.deadline(host)))
+            error.http_status = status
+            raise error
 
     @contextmanager
     def open(self, request, timeout=25, *, allowed_hosts=None, allowed_url=None):
@@ -152,7 +156,15 @@ class Access:
             if host not in allowed or url in visited or (allowed_url and not allowed_url(url)):
                 raise ValueError("Unexpected redirect host or loop")
             visited.add(url)
-            self.before(url)
+            try:
+                self.before(url)
+            except Deferred as error:
+                # The blocked next request can differ from the last successful request.
+                # Do not log query strings (which can contain temporary credentials).
+                parts = urlsplit(url)
+                error.request = {"method": request.get_method(),
+                                 "url": urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))}
+                raise
             self.entry["request_resume"] = {"method": request.get_method(), "url": url}
             # Save the pending operation before sending it, not just on completion.
             self.save()
