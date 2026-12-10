@@ -9866,5 +9866,129 @@
         "finding": "All nine variants present. No public replacement was authorised."
       }
     ]
+  },
+  "operational_cycle_20261210_manual_logging_test_0621": {
+    "manual_test": true,
+    "test_window_utc": {
+      "from": "2026-12-10T06:21:12.632Z",
+      "to": "2026-12-10T07:06:12.632Z"
+    },
+    "started_at_utc": "2026-12-10T06:23:51Z",
+    "finished_at_utc": "2026-12-10T06:27:53Z",
+    "started_at_europe_bratislava": "2026-12-10T07:23:51+01:00",
+    "finished_at_europe_bratislava": "2026-12-10T07:27:53+01:00",
+    "result": "NEÚPLNÝ",
+    "scope": "Jednorazový manuálny test logovania; skutočné adaptéry na aktuálnom main; bez publikovania a bez posunu úplného checkpointu.",
+    "activity_evidence": [
+      {
+        "at": "2026-12-10T07:23:00+01:00",
+        "status": "Spustený",
+        "step": "Kontrola aktuálneho main, adaptérov a živého podpísaného katalógu."
+      },
+      {
+        "at": "2026-12-10T07:26:00+01:00",
+        "status": "Adaptéry dokončené",
+        "step": "22 zdrojov: 14 REVIEW, 8 BLOCKED; obsahový cyklus neúplný."
+      },
+      {
+        "at": "2026-12-10T07:28:00+01:00",
+        "status": "Katalóg overený",
+        "step": "Katalóg a singles index Ed25519 PASS; bez publikovania."
+      }
+    ],
+    "revisions": {
+      "piconhub_main": "10c8797a1e5e7cbdbbe8bc9a00fd78affc121e94",
+      "fullhdglass_main": "8ed4089668924262a29badecd62be78161b10e24",
+      "production_data_main": "51031d8a5e78b9674bb30f1c35e62d68df74b084"
+    },
+    "scanner": {
+      "command": "python3 plugin/tools/sat_source_watch.py --persist-state --output /tmp/warder-sat-source-watch.json",
+      "exit_code": 2,
+      "status": "READ_ONLY_SOURCE_COMPARISON",
+      "complete_content_cycle": false,
+      "coverage_counts": {
+        "PASS": 0,
+        "SKIP": 0,
+        "BLOCKED": 8,
+        "REVIEW": 14
+      },
+      "raw_report_sha256": "70f23250204ab32a293ae44f770185490247b3fa1849a92b101fb87f8958f03f"
+    },
+    "source_status": {
+      "openatv-oealliance-picon-feed": {"signal": "SOURCE_PACING_NO_ADVANCE", "coverage": "BLOCKED"},
+      "picons-source": {"signal": "CHANGED_REVIEW_REQUIRED", "coverage": "REVIEW"},
+      "picons-channellists": {"signal": "UNCHANGED_SKIP", "coverage": "REVIEW"},
+      "jungla-movistar": {"signal": "UNCHANGED_SKIP", "coverage": "REVIEW"},
+      "marhycz-czsk": {"signal": "UNCHANGED_SKIP", "coverage": "REVIEW"},
+      "mdobes-czsk": {"signal": "UNCHANGED_SKIP", "coverage": "REVIEW"},
+      "mplus-spain": {"signal": "UNCHANGED_SKIP", "coverage": "REVIEW"},
+      "satdigitalne-sat-picons": {"signal": "SOURCE_PACING_NO_ADVANCE", "coverage": "BLOCKED"},
+      "gioppygio-sat-snp": {"signal": "SOURCE_PACING_NO_ADVANCE", "coverage": "BLOCKED"},
+      "linuxsat-e2-picons-forum": {"signal": "INITIAL_BASELINE_REVIEW_REQUIRED", "coverage": "BLOCKED"},
+      "satbeams": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "satinform": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "sat-universe": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "satellites-uk": {"signal": "SOURCE_ERROR_NO_ADVANCE", "coverage": "BLOCKED"},
+      "satelitnatv": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "broadband-tv-news": {"signal": "SOURCE_ERROR_NO_ADVANCE", "coverage": "BLOCKED"},
+      "advanced-television": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "newscaststudio": {"signal": "SOURCE_ERROR_NO_ADVANCE", "coverage": "BLOCKED"},
+      "brandemia": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "vhannibal": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"},
+      "kingofsat-hotbird": {"signal": "SOURCE_ERROR_NO_ADVANCE", "coverage": "BLOCKED"},
+      "lyngsat-hotbird": {"signal": "EDITORIAL_INDEX_ONLY", "coverage": "REVIEW"}
+    },
+    "opened_and_verified": [
+      {
+        "source": "linuxsat-e2-picons-forum",
+        "url": "https://www.linuxsat-support.com/thread-list-rss-feed/19/",
+        "result": "HTTP 200; 20 RSS položiek klasifikovaných, 19 SAT/neoverených kandidátov a jedna NOT_SAT_IGNORE; žiadna stránka vlákna ani príloha nebola opätovne otvorená."
+      },
+      {
+        "source": "production catalogue",
+        "url": "https://github.com/Evolution-by-Warder/Picons-Warder-Evolution-Data/tree/51031d8a5e78b9674bb30f1c35e62d68df74b084/catalogue",
+        "result": "v1.json a singles-v1.json Ed25519 PASS; 526 aktív, 507 kanálových tabuliek."
+      }
+    ],
+    "deduplicated_or_deferred": [
+      "LinuxSat vlákno 149759 strana 210 a potvrdené prílohy: už uložené v operational_cycle_20261210_manual; identický obsah sa znovu neotváral.",
+      "picons-source abbee7b909da7e191696d721ad1c5e69d4d065a9: rovnaká revízia už bola vecne posúdená; obsah sa znovu nečítal.",
+      "OpenATV, SatDigitalne a GioppyGio: odložené existujúcim hostiteľským tempom.",
+      "Satellites.co.uk a NewscastStudio: HTTP 403; Broadband TV News: 307; KingOfSat: neúplný payload."
+    ],
+    "next_cursor": {
+      "priority": {
+        "url": "https://www.linuxsat-support.com/thread/149759-picons-per-piece/?pageNo=210",
+        "thread_id": 149759,
+        "thread_page": 210,
+        "post_id": 976557,
+        "status": "Jednorazová priorita už vybavená v skoršom manuálnom zázname; nezmenený obsah neopakovať."
+      },
+      "inventory": {
+        "url": "https://www.linuxsat-support.com/thread/129170/",
+        "board_page": 21,
+        "thread_id": 129170,
+        "thread_page": 1,
+        "first_pages_read": 396,
+        "first_pages_total": 787
+      }
+    },
+    "retry_after_or_pacing": {
+      "openatv-oealliance-picon-feed": 1796883988.7352738,
+      "satdigitalne-sat-picons": 1796884011.1351576,
+      "gioppygio-sat-snp": 1796884017.3019156
+    },
+    "prepared_archives": 0,
+    "published_archives": 0,
+    "production_commits": 0,
+    "new_ipk": 0,
+    "baseline_advanced": false,
+    "complete_checkpoint_advanced": false,
+    "publication_workflow_started": false,
+    "evidence": {
+      "registry": "reports/sat-manager/source-watch-state.json",
+      "catalogue_sha256": "b537604f2d3871d187cd615ab9a518802bb900327e841e2e36a1baf8e8a657e5",
+      "singles_index_sha256": "ae8d2ca250b4abdbc2b73d499e396e921e908d21077e41fa91dc0204e0c99780"
+    }
   }
 }
