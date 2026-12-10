@@ -1081,11 +1081,11 @@
         "verified_attachments": 43
       },
       "content_resume_cursor": {
-        "url": "https://www.linuxsat-support.com/cms/file-download/34439/",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34470/",
         "thread_id": 125510,
-        "attachment_id": 34439
+        "attachment_id": 34470
       },
-      "last_result": "REVIEW",
+      "last_result": "BLOCKED",
       "access": {
         "interval": 2.5,
         "last_successful_request": 1796911761.2526166,
@@ -15540,8 +15540,8 @@
     "automation_started_at_utc_reason": "NEZAZNAMENANÉ",
     "started_at_utc": "2026-12-10T13:48:06.935644842Z",
     "started_at_local_europe_bratislava": "2026-12-10T14:48:06.936658232+01:00",
-    "finished_at_utc": "2026-12-10T14:09:21.252616600Z",
-    "finished_at_local_europe_bratislava": "2026-12-10T15:09:21.252616600+01:00",
+    "finished_at_utc": "2026-12-10T14:11:33.670280790Z",
+    "finished_at_local_europe_bratislava": "2026-12-10T15:11:33.671288611+01:00",
     "result": "NEÚPLNÝ",
     "activity_write": "UNAVAILABLE",
     "activity_write_reason": "V tomto vykonávacom prostredí nebol dostupný nástroj existujúcej Aktivity; potvrdený stav je uložený v tom istom prevádzkovom registri.",
@@ -15551,7 +15551,7 @@
     "scope": "Iba LinuxSat; bez opakovania 787 prvých strán, bez tretích strán a bez produkčnej publikácie.",
     "source_status": {
       "linuxsat-e2-picons-forum": {
-        "content_status": "REVIEW",
+        "content_status": "BLOCKED",
         "coverage_status": "INCOMPLETE",
         "complete_content_cycle": false,
         "first_pages_read": 787,
@@ -15560,9 +15560,9 @@
         "new_live_sat_candidates": 0,
         "historical_attachments_opened_this_run": 10,
         "next_cursor": {
-          "url": "https://www.linuxsat-support.com/cms/file-download/34439/",
+          "url": "https://www.linuxsat-support.com/cms/file-download/34470/",
           "thread_id": 125510,
-          "attachment_id": 34439
+          "attachment_id": 34470
         }
       }
     },
@@ -15696,14 +15696,34 @@
         "result": "RENDERED_AND_BYTES_VERIFIED",
         "read_scope": "PNG RGB 400x240, 183709 B, SHA-256 29a0757855d0a5a777784d6054cd2cb82811ecd4e9dcba21c03a3611fb41992b; Sky Sports Premier League, bez alfa kanála.",
         "classification": "REVIEW_RIGHTS_NO_CHANGE"
+      },
+      {
+        "before_navigation_utc": "2026-12-10T14:11:12.282437843Z",
+        "after_navigation_utc": "2026-12-10T14:11:33.670280790Z",
+        "local_time_europe_bratislava": "2026-12-10T15:11:12.283436320+01:00",
+        "source_id": "linuxsat-e2-picons-forum",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34439/",
+        "operation": "GET_VIA_CLOUD_BROWSER_AFTER_PERMIT",
+        "observed_http_status": "NEZAZNAMENANÉ",
+        "gate_record_status": "NEZAZNAMENANÉ",
+        "result": "CLIENT_BLOCKED_NO_BYTES",
+        "read_scope": "Browser vrátil net::ERR_BLOCKED_BY_CLIENT; RAR bajty, formát a obsah neboli prečítané.",
+        "classification": "BLOCKED_PENDING_NOT_SKIPPED"
       }
     ],
     "pending_branches": [
       {
         "kind": "historical_attachment_continuation",
-        "url": "https://www.linuxsat-support.com/cms/file-download/34439/",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34470/",
         "thread_id": 125510,
         "status": "PENDING_NOT_SKIPPED"
+      },
+      {
+        "kind": "blocked_archive",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34439/",
+        "thread_id": 125510,
+        "status": "BLOCKED_PENDING_NOT_SKIPPED",
+        "reason": "Hosťovský Cloud Browser vrátil net::ERR_BLOCKED_BY_CLIENT; bajty ani obsah neboli prečítané. Brána bola READY, ale nevznikla HTTP odpoveď na zapísanie cez record-content."
       },
       {
         "kind": "blocked_archive",
@@ -15723,7 +15743,8 @@
       "new_live_sat_candidates": 0,
       "confirmed_production_changes": 0,
       "review_rights": 10,
-      "published": 0
+      "published": 0,
+      "blocked_archives": 1
     },
     "prepared_archives": 0,
     "published_archives": 0,
