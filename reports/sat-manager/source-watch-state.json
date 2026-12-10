@@ -1081,15 +1081,15 @@
         "verified_attachments": 43
       },
       "content_resume_cursor": {
-        "url": "https://www.linuxsat-support.com/cms/file-download/34357/",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34358/",
         "thread_id": 125510,
-        "attachment_id": 34357
+        "attachment_id": 34358
       },
       "last_result": "REVIEW",
       "access": {
         "interval": 2.5,
-        "last_successful_request": 1796904728.8951004,
-        "last_finished": 1796904728.8951004,
+        "last_successful_request": 1796904922.8541543,
+        "last_finished": 1796904922.8541543,
         "http_status": 200,
         "last_working_interval": 2.5,
         "failures": 0
@@ -2029,6 +2029,12 @@
           "kind": "attachment",
           "url": "https://www.linuxsat-support.com/cms/file-download/34356/",
           "bytes": 159218
+        },
+        "attachment:34357": {
+          "sha256": "a8311ce25e0738da49ea89eb8d92e29cc8a8905d7325c337493a0b03443c3733",
+          "kind": "attachment",
+          "url": "https://www.linuxsat-support.com/cms/file-download/34357/",
+          "bytes": 4399981
         }
       },
       "partial_content_evidence": "reports/sat-manager/linuxsat-content-20261207.json",
@@ -10087,9 +10093,9 @@
     "version": 1,
     "hosts": {
       "www.linuxsat-support.com": {
-        "interval": 1.5359030345679663e-25,
+        "interval": 9.215418207407797e-26,
         "last_successful_request": 1796855650.0,
-        "last_finished": 1796904728.8951004,
+        "last_finished": 1796904922.8541543,
         "failures": 0
       },
       "linuxsat-support.com": {
@@ -10616,6 +10622,9 @@
       ],
       "793312a2e9397e6de6c378c68fc5386f646ec9fc37718f8c0c25d12863c97c1e": [
         "linuxsat-e2-picons-forum:attachment:34356"
+      ],
+      "a8311ce25e0738da49ea89eb8d92e29cc8a8905d7325c337493a0b03443c3733": [
+        "linuxsat-e2-picons-forum:attachment:34357"
       ]
     }
   },
@@ -14451,14 +14460,14 @@
     "automation_started_at_utc": null,
     "started_at_utc": "2026-12-10T11:54:30.041277891Z",
     "started_at_bratislava": "2026-12-10T12:54:30.042561864+01:00",
-    "finished_at_utc": "2026-12-10T12:12:08.929159733Z",
-    "finished_at_bratislava": "2026-12-10T13:12:08.930564882+01:00",
+    "finished_at_utc": "2026-12-10T12:15:22.881487616Z",
+    "finished_at_bratislava": "2026-12-10T13:15:22.882358340+01:00",
     "run_kind": "MANUAL_LINUXSAT_AUDIT_CONTINUATION_NO_OWNER_TIME_LIMIT",
     "execution_id": null,
     "execution_id_reason": "Interný identifikátor vykonania nebol rozhraniami doložený.",
-    "checkpoint_sequence": 3,
+    "checkpoint_sequence": 4,
     "result": "NEÚPLNÝ",
-    "result_reason": "Tretí malý checkpoint po autorizovanom otvorení príloh 34338 až 34356. Všetkých devätnásť PNG bolo bajtovo a obrazovo overených; ide o plne nepriehľadné historické fanúšikovské grafiky 400x240 bez doložených práv a bez dôvodu na produkčnú zmenu. Audit pokračuje od verejnej prílohy 34357, ktorá je archív; úplný obsahový checkpoint sa neposunul.",
+    "result_reason": "Štvrtý malý checkpoint po autorizovanom otvorení príloh 34338 až 34357. Devätnásť PNG bolo bajtovo a obrazovo overených. Príloha 34357 je verejný RAR4 archív s overenými bajtmi a SHA-256, ale bezpečný súpis členov nebol v prostredí dostupný, preto zostáva obsah archívu neprečítaný a nie PASS. Audit pokračuje od prílohy 34358; úplný obsahový checkpoint sa neposunul.",
     "owner_instruction": "Pokračovať iba v rozpracovanom audite LinuxSatu od najnovšieho doloženého kurzora, bez opakovania hotových príloh a bez produkčnej publikácie.",
     "revisions": {
       "piconhub_main_at_start": "0d3bce42ed4d91bdd1fbabdfe6d803c1467de17a",
@@ -14771,6 +14780,22 @@
         "bytes": 159218,
         "sha256": "793312a2e9397e6de6c378c68fc5386f646ec9fc37718f8c0c25d12863c97c1e",
         "read_scope": "PNG 400x240 RGB, bez alfa kanála; historická Geo Kahani fanúšikovská grafika; REVIEW_RIGHTS a NO_CHANGE."
+      },
+      {
+        "attachment_id": 34357,
+        "thread_id": 125510,
+        "url": "https://www.linuxsat-support.com/cms/file-download/34357/",
+        "operation": "PUBLIC_ATTACHMENT_ARCHIVE_DOWNLOAD_FORMAT_HASH_AND_SAFE_INVENTORY_ATTEMPT",
+        "before_navigation_captured_at_utc": "2026-12-10T12:14:46.479Z",
+        "after_navigation_captured_at_utc": "2026-12-10T12:14:47.872Z",
+        "before_navigation_bratislava": "2026-12-10T13:14:46+01:00",
+        "after_navigation_bratislava": "2026-12-10T13:14:47+01:00",
+        "timing_kind": "captured_before_and_after_browser_download_not_raw_http_send_time",
+        "observed_http_status": 200,
+        "result": "RAR4_BYTES_AND_SHA_VERIFIED_MEMBER_CONTENT_UNREAD_BLOCKED_SAFE_LISTER_UNAVAILABLE",
+        "bytes": 4399981,
+        "sha256": "a8311ce25e0738da49ea89eb8d92e29cc8a8905d7325c337493a0b03443c3733",
+        "read_scope": "RAR4/Win32; bajty, veľkosť, formát a SHA-256 overené. Členy neboli prečítané, pretože 7z, unrar, bsdtar ani Python rarfile neboli v prostredí dostupné; archív sa nespúšťal ani plošne nerozbaľoval."
       }
     ],
     "historical_attachment_findings": [
@@ -14796,16 +14821,17 @@
     "coverage": {
       "first_pages_read": 787,
       "first_pages_total": 787,
-      "new_attachment_bytes_verified": 19,
+      "new_attachment_bytes_verified": 20,
+      "archives_with_verified_bytes_but_unread_members": 1,
       "next_cursor": {
-        "url": "https://www.linuxsat-support.com/cms/file-download/34357/",
+        "url": "https://www.linuxsat-support.com/cms/file-download/34358/",
         "thread_id": 125510,
-        "attachment_id": 34357
+        "attachment_id": 34358
       },
       "pending_branches": [
         {
           "kind": "historical_attachment_continuation",
-          "url": "https://www.linuxsat-support.com/cms/file-download/34357/",
+          "url": "https://www.linuxsat-support.com/cms/file-download/34358/",
           "thread_id": 125510,
           "status": "PENDING_NOT_SKIPPED"
         }
@@ -14813,6 +14839,7 @@
     },
     "findings": {
       "review_graphics": 19,
+      "blocked_archive_member_reads": 1,
       "confirmed_production_changes": 0,
       "published": 0
     },
