@@ -399,17 +399,30 @@ def editorial_signal(source, access):
     return access.conditional(url, {"User-Agent": "Warder-SAT-Picon-Source-Watch/2.0"}, parse)
 
 
-def revisit_deferred(sources, rows, scan_one, clock, sleep):
-    """Retry due work in order; wait briefly for internal pacing, never for a server limit."""
+DEFERRED_STATUSES = {
+    "SOURCE_PACING_NO_ADVANCE", "SERVER_COOLDOWN_NO_ADVANCE",
+    "SERVER_LIMIT_NO_ADVANCE", "SERVER_UNAVAILABLE_NO_ADVANCE",
+}
+
+
+def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0):
+    """Retry due work in order without resetting budgets between passes."""
     internal = "SOURCE_PACING_NO_ADVANCE"
-    idle_left = 12.0  # Total idle time across this run; not a per-source allowance.
+    idle_left = idle_seconds
     resumes = {}
     server_resumed = set()
     history = {}
     for source in sources:
         sid = source["id"]
         row = rows[sid]
-        if row.get("not_before") is not None:
+        events = row.get("retry_history", [])
+        if events:
+            history[sid] = list(events)
+            attempts = [event for event in events if event["event"] == "resume"]
+            resumes[sid] = len(attempts)
+            if any(event["previous_status"] != internal for event in attempts):
+                server_resumed.add(sid)
+        elif row.get("not_before") is not None and row["status"] in DEFERRED_STATUSES:
             history[sid] = [dict(event="deferred", at=row.get("deferred_at", clock()), status=row["status"],
                                  not_before=row["not_before"],
                                  **({"request": row["deferred_request"]} if "deferred_request" in row else {}))]
@@ -420,7 +433,7 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep):
             sid = source["id"]
             row = rows[sid]
             due = row.get("not_before")
-            if due is None:
+            if due is None or row["status"] not in DEFERRED_STATUSES:
                 continue
             if resumes.get(sid, 0) >= 4:
                 row["defer_reason"] = "resume_budget_exhausted"
@@ -468,7 +481,8 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep):
 
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
          fetch_package_index=read_package_index, reviewed=None, *, save_checkpoint=lambda: None,
-         access_factory=Access, clock=time.time, queue_sleep=time.sleep) -> dict:
+         access_factory=Access, clock=time.time, queue_sleep=time.sleep,
+         resume_report=None) -> dict:
     report = {"schema": 1, "manager": "Warder SAT Picon Manager",
               "status": "READ_ONLY_SOURCE_COMPARISON", "no_picon_publication": True,
         "no_ipk_build": True, "sources": []}
@@ -569,8 +583,32 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
         return row
 
     sources = active_sources(config, reviewed)
-    rows = {source["id"]: scan_one(source) for source in sources}
-    revisit_deferred(sources, rows, scan_one, clock, queue_sleep)
+    plan_sha = fingerprint({"sources": sources, "policy": rules, "reviewed": reviewed or {}})
+    report["scan_plan_sha256"] = plan_sha
+    if resume_report is None:
+        rows = {source["id"]: scan_one(source) for source in sources}
+        revisit_deferred(sources, rows, scan_one, clock, queue_sleep)
+    else:
+        if (resume_report.get("scan_plan_sha256") != plan_sha
+                or resume_report.get("status") != report["status"]):
+            raise ValueError("Resume requires the previous report from the same source plan")
+        previous_rows = resume_report["sources"]
+        if [row["id"] for row in previous_rows] != [source["id"] for source in sources]:
+            raise ValueError("Resume report does not match the ordered registered sources")
+        rows = {row["id"]: dict(row) for row in previous_rows}
+        for source in sources:
+            sid, kind = source["id"], source["kind"]
+            entry = state["sources"][sid]
+            row = rows[sid]
+            baseline = entry.get("head_sha" if kind in ("git", "package-index") else "index_sha256")
+            if row["previous_sha"] != baseline:
+                raise ValueError("Source baseline changed since the saved report: " + sid)
+            # Other work in the same cycle may have moved the content cursor.
+            if "content_resume_cursor" in entry:
+                row["content_resume_cursor"] = entry["content_resume_cursor"]
+            else:
+                row.pop("content_resume_cursor", None)
+        revisit_deferred(sources, rows, scan_one, clock, queue_sleep, idle_seconds=0)
     report["sources"] = [rows[source["id"]] for source in sources]
     report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED")
                                     for r in report["sources"])
@@ -717,6 +755,8 @@ def main() -> int:
                         help="Explicitly acknowledge reviewed source changes; not an automatic publication")
     parser.add_argument("--persist-state", action="store_true",
                         help="Durably checkpoint pace, discovery and progress without claiming completion")
+    parser.add_argument("--resume-due", type=Path, metavar="REPORT",
+                        help="Revisit only due deferrals from this cycle's saved report, without waiting")
     extra = parser.add_mutually_exclusive_group()
     extra.add_argument("--content-plan", metavar="SOURCE")
     extra.add_argument("--permit-content", type=Path, metavar="REQUEST")
@@ -725,8 +765,10 @@ def main() -> int:
                        help="Legacy guest-browser receipt, handled by the same shared content interface")
     args = parser.parse_args()
     auxiliary = args.content_plan or args.permit_content or args.record_content or args.linuxsat_progress
-    if auxiliary and (args.advance or args.validate_only or args.content_review or args.output):
+    if auxiliary and (args.advance or args.validate_only or args.content_review or args.output or args.resume_due):
         parser.error("Choose either content coordination or a source cycle")
+    if args.resume_due and (args.advance or args.validate_only or not args.persist_state):
+        parser.error("--resume-due requires --persist-state and does not advance baselines")
     config, state = read_json(args.config), read_json(args.state)
     validate(config, state)
     if auxiliary:
@@ -758,11 +800,12 @@ def main() -> int:
         if args.persist_state:
             write_checkpoint(args.state, state)
     result = scan(config, state, reviewed=read_json(args.content_review) if args.content_review else None,
-                  save_checkpoint=persist)
+                  save_checkpoint=persist,
+                  resume_report=read_json(args.resume_due) if args.resume_due else None)
     payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload, encoding="utf-8")
+        # Replace atomically, so resuming into the same report path is safe.
+        write_checkpoint(args.output, result)
     else:
         print(payload, end="")
     if args.advance:
