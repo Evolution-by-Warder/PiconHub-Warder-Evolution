@@ -522,3 +522,18 @@ Použi rovnaký stav, konfiguráciu a prípadné podklady kontroly; pre túto vo
 Run report `deferred_queue` a `retry_history` odlišujú naplánovaný termín a pokus bez pokroku od úspešne dokončeného čiastkového HTTP kroku. Po užitočnej práci znova spracuj len splatnú frontu. Produktívny krok nezahadzuj ani nezapočítavaj ako opakovanie bez pokroku; existujúci časový limit a rešpektovanie Retry-After stále platia. Pravidelný rozvrh je štvrtok 06:00 v Europe/Bratislava; už uložené neskoršie serverové termíny sa neskracujú.
 
 Pre redakčné zdroje zostávajú v `discovery_pending` aj odkazy, ktoré z novej stránky zmizli. Úspešne prečítanému presnému URL možno cez `--record-content` pridať `discovery_disposition: {"decision":"REVIEWED","reason":"..."}` spolu s dokladom SHA-256, alebo `OUT_OF_SCOPE` s konkrétnym dôvodom. Nové znenie titulku je nový signál, nie automatické potvrdenie. Plná fronta nesmie prepísať posledný pozorovaný snapshot ani zahodiť nerozhodnutý obsah. Katalóg a produkcia sa tým nemenia.
+
+### Brána ukončenia obsahovej kontroly
+
+Prázdna sieťová fronta nie je uzavretý obsahový cyklus. Pred záverečným denníkom spusti s aktuálnym reportom a trvalým stavom v tom istom behu:
+
+```sh
+python3 plugin/tools/sat_closeout_source_watch.py \
+  --report /tmp/warder-sat-source-watch.json \
+  --state reports/sat-manager/source-watch-state.json \
+  --run-start "$ACTUAL_RUN_START_UTC"
+```
+
+`ACTION_REQUIRED` (3) znamená, že treba pokračovať podľa `pending_sources`, najmä skutočným kurzorom LinuxSatu a čakajúcimi obsahovými položkami; nie ukončiť len kvôli prázdnej `deferred_queue`. `INCOMPLETE_BLOCKED` (2) nezakladá úplnú kontrolu, iba oprávnené uzavretie neúplného behu; `COMPLETE` (0) vyžaduje úplné pokrytie bez nevybavených položiek. Pri chybných alebo zastaraných dokladoch príkaz vráti 4. Príkaz je len lokálny a read-only.
+
+Ak prípad naozaj nemôže pokračovať, použi `--stop-evidence <lokálny JSON>` so záznamom pre každý dotknutý zdroj: `{"source_id":{"stop":{"at":"<aktuálny UTC čas>","step":"<presný nevykonaný krok>","result":"<pozorovaný blokátor>","detail":"<konkrétny dôvod>","scope_sha256":"<aktuálny odtlačok rozsahu>"}}}`. Zapíš iba skutočné pozorovania z aktuálneho behu, bez súkromných URL a parametrov. Chýbajúce práva k jednému obrázku neuzatvárajú neotvorené príspevky alebo ďalšie súbory. Úplný checkpoint ani produkčné dáta táto brána nemení.
