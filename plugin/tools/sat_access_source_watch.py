@@ -17,6 +17,7 @@ class Deferred(RuntimeError):
         self.not_before = not_before
         self.request = None
         self.http_status = None
+        self.access_gate_only = False
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -38,10 +39,10 @@ def retry_after(value, now):
     return None
 
 
-def next_cycle(now):
+def next_cycle(now, hour=8):
     current = datetime.fromtimestamp(now, ZoneInfo("Europe/Bratislava"))
     thursday = (current + timedelta(days=(3 - current.weekday()) % 7)).replace(
-        hour=8, minute=0, second=0, microsecond=0)
+        hour=hour, minute=0, second=0, microsecond=0)
     if thursday <= current:
         thursday += timedelta(days=7)
     return thursday.timestamp()
@@ -118,7 +119,7 @@ class Access:
                 and str(headers.get("X-RateLimit-Reset", "")).isdigit()):
             until = max(until or 0, int(headers["X-RateLimit-Reset"]))
         if pressure or (status == 403 and until):
-            window = next_cycle(now)
+            window = next_cycle(now, self.policy.get("next_cycle_hour", 8))
             for record in (s, h):
                 if record.get("retry_window") != window:
                     record.update(retry_window=window, failures=0, rate_limit_hits=0)
@@ -147,18 +148,51 @@ class Access:
     @contextmanager
     def open(self, request, timeout=25, *, allowed_hosts=None, allowed_url=None):
         """Gate each wire request, including bounded redirects; never change auth scope."""
-        original = https_host(request.full_url)
+        initial_url = request.full_url
+        original = https_host(initial_url)
         allowed = {original} if allowed_hosts is None else allowed_hosts
         visited = set()
-        for _ in range(4):
+        if original not in allowed or (allowed_url and not allowed_url(initial_url)):
+            raise ValueError("Unexpected initial request URL")
+
+        def can_remember(url):
+            parts = urlsplit(url)
+            return (https_host(url) == original and not (parts.query or parts.fragment)
+                    and request.get_method() in ("GET", "HEAD")
+                    and not {k.lower() for k, _ in request.header_items()} &
+                    {"authorization", "cookie", "proxy-authorization"})
+
+        # Remember only anonymous, same-host permanent redirects. The
+        # destination must remain within the caller's current allowlist.
+        key = ("permanent_redirect:" + request.get_method() + ":" + initial_url
+               if can_remember(initial_url) else None)
+        work = self.entry.get("in_progress", {})
+        saved = work.get(key) if key else None
+        if saved:
+            chain, dest = saved["visited"], saved["url"]
+            if (not chain or chain[0] != initial_url or len(chain) >= 4
+                    or len(chain) != len(set(chain)) or dest in chain
+                    or any(not can_remember(url) or (allowed_url and not allowed_url(url))
+                           for url in [*chain, dest])):
+                raise ValueError("Invalid persisted redirect continuation")
+            # A denied request has not consumed a persisted hop.
+            chain = list(chain)
+            visited = set(chain)
+            request = Request(dest, headers=dict(request.header_items()), method=request.get_method())
+        else:
+            chain = []
+        remember_chain = bool(key)
+        for _ in range(4 - len(visited)):
             url = request.full_url
             host = https_host(url)
             if host not in allowed or url in visited or (allowed_url and not allowed_url(url)):
                 raise ValueError("Unexpected redirect host or loop")
             visited.add(url)
+            chain.append(url)
             try:
                 self.before(url)
             except Deferred as error:
+                error.access_gate_only = True
                 # The blocked next request can differ from the last successful request.
                 # Do not log query strings (which can contain temporary credentials).
                 parts = urlsplit(url)
@@ -175,6 +209,8 @@ class Access:
                 with error:
                     self.observe(url, error.code, self.clock() - start, error.headers)
                     if error.code == 304:
+                        if key:
+                            self.entry.get("in_progress", {}).pop(key, None)
                         yield error
                         return
                     location = error.headers.get("Location")
@@ -182,8 +218,16 @@ class Access:
                         raise
                     dest = urljoin(url, location)
                     target = https_host(dest)
-                    if target not in allowed:
+                    if target not in allowed or (allowed_url and not allowed_url(dest)):
                         raise ValueError("Redirect left the adapter allowlist")
+                    if dest in visited or len(visited) >= 4:
+                        raise ValueError("Unexpected redirect loop or too many redirects")
+                    remember_chain = remember_chain and error.code in (301, 308) and can_remember(dest)
+                    if remember_chain:
+                        self.entry.setdefault("in_progress", {})[key] = {
+                            "url": dest, "visited": list(chain),
+                        }
+                        self.save()
                     if self.deadline(host) > self.clock():
                         raise Deferred("SERVER_COOLDOWN_NO_ADVANCE", self.deadline(host))
                     headers = {k: v for k, v in request.header_items()
@@ -203,6 +247,8 @@ class Access:
                     self.observe(url, 0, self.clock() - start)
                     raise
                 else:
+                    if key:
+                        self.entry.get("in_progress", {}).pop(key, None)
                     self.observe(url, response.status, self.clock() - start, response.headers)
             return
         raise ValueError("Too many redirects")
