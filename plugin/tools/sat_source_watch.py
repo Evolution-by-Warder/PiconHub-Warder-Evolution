@@ -68,6 +68,9 @@ def validate(config: dict, state: dict) -> None:
         raise ValueError("Invalid shared scan policy")
     if type(rules.get("retries_per_cycle", 1)) is not int or not 0 <= rules.get("retries_per_cycle", 1) <= 3:
         raise ValueError("Invalid retry budget")
+    hour = rules.get("next_cycle_hour", 8)
+    if type(hour) is not int or not 0 <= hour <= 23:
+        raise ValueError("Invalid regular cycle hour")
     for item in sources + supplemental_sources(config):
         if any(key in item and not valid_interval(item[key])
                for key in ("initial_interval_seconds", "server_min_interval_seconds")):
@@ -410,6 +413,7 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0
     internal = "SOURCE_PACING_NO_ADVANCE"
     idle_left = idle_seconds
     resumes = {}
+    stalled = {}
     server_resumed = set()
     history = {}
     for source in sources:
@@ -420,6 +424,10 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0
             history[sid] = list(events)
             attempts = [event for event in events if event["event"] == "resume"]
             resumes[sid] = len(attempts)
+            stalled[sid] = 0
+            for event in attempts:
+                stalled[sid] = (0 if event.get("progressed") else stalled[sid]
+                                if event.get("pacing_deadline_moved") else stalled[sid] + 1)
             if any(event["previous_status"] != internal for event in attempts):
                 server_resumed.add(sid)
         elif row.get("not_before") is not None and row["status"] in DEFERRED_STATUSES:
@@ -435,7 +443,7 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0
             due = row.get("not_before")
             if due is None or row["status"] not in DEFERRED_STATUSES:
                 continue
-            if resumes.get(sid, 0) >= 4:
+            if (resumes.get(sid, 0) >= 64 or stalled.get(sid, 0) >= 4):
                 row["defer_reason"] = "resume_budget_exhausted"
             elif row["status"] != internal and sid in server_resumed:
                 row["defer_reason"] = "server_retry_budget_exhausted"
@@ -469,7 +477,18 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0
             entry["request"] = previous["deferred_request"]
         next_row = scan_one(source)
         rows[sid] = next_row
-        entry.update(result=next_row["status"], finished_at=clock())
+        progressed = next_row.get("checkpoints_added", 0) > 0
+        # Another row on this host may have pushed the true gate later. A
+        # rearranged future slot isn't a repeated failed request.
+        pacing_deadline_moved = (not progressed and next_row["status"] == internal
+                                and next_row["not_before"] > due
+                                and next_row.get("access_gate_only", False))
+        if progressed:
+            stalled[sid] = 0
+        elif not pacing_deadline_moved:
+            stalled[sid] = stalled.get(sid, 0) + 1
+        entry.update(result=next_row["status"], finished_at=clock(),
+                     progressed=progressed, pacing_deadline_moved=pacing_deadline_moved)
         if "not_before" in next_row:
             entry["next_not_before"] = next_row["not_before"]
         if "deferred_request" in next_row:
@@ -477,6 +496,72 @@ def revisit_deferred(sources, rows, scan_one, clock, sleep, *, idle_seconds=12.0
         history[sid].append(entry)
     for sid, events in history.items():
         rows[sid]["retry_history"] = events
+
+
+EDITORIAL_PENDING_LIMIT = 1000
+EDITORIAL_DISPOSITION_LIMIT = 4000
+
+
+def merge_editorial_pending(existing, discovered, dispositions=None):
+    """Keep ordered unresolved paths; reopen only for a new index signal."""
+    if not isinstance(existing, list) or not isinstance(discovered, list):
+        raise ValueError("Invalid editorial discovery queue")
+    if dispositions is None:
+        dispositions = []
+    if not isinstance(dispositions, list):
+        raise ValueError("Invalid editorial disposition ledger")
+    latest = {}
+    for record in dispositions:
+        candidate = record.get("candidate") if isinstance(record, dict) else None
+        if (not isinstance(candidate, dict) or not isinstance(record.get("path"), str)
+                or candidate.get("path") != record["path"]
+                or record.get("decision") not in ("REVIEWED", "OUT_OF_SCOPE")):
+            raise ValueError("Invalid editorial disposition record")
+        latest[record["path"]] = candidate.get("title", "")
+    by_path = {}
+    for is_new, batch in ((False, existing), (True, discovered)):
+        for item in batch:
+            path = item.get("path") if isinstance(item, dict) else None
+            if (not isinstance(path, str) or not path.startswith("/")
+                    or path.startswith("//") or "?" in path or "#" in path
+                    or not isinstance(item.get("title"), str) or not item["title"].strip()):
+                raise ValueError("Invalid editorial discovery path or title")
+            if is_new and path not in by_path and path in latest and latest[path] == item["title"]:
+                continue
+            by_path[path] = item
+            if len(by_path) > EDITORIAL_PENDING_LIMIT:
+                raise ValueError("Editorial discovery queue is full; disposition required")
+    return list(by_path.values())
+
+
+def editorial_disposition(entry, source, progress, url, observed, status, receipts, clock):
+    """Return one proof-backed queue removal without mutating state."""
+    if "discovery_disposition" not in progress:
+        return None
+    d = progress["discovery_disposition"]
+    if (source["kind"] != "editorial-content" or not isinstance(d, dict)
+            or set(d) != {"decision", "reason"}
+            or d["decision"] not in ("REVIEWED", "OUT_OF_SCOPE")
+            or not isinstance(d["reason"], str) or not d["reason"].strip()
+            or len(d["reason"]) > 500):
+        raise ValueError("Invalid explicit editorial discovery disposition")
+    parsed = urllib.parse.urlsplit(url)
+    if observed != url or parsed.query or not 200 <= status < 300:
+        raise ValueError("Editorial disposition requires the exact successfully observed URL")
+    queue = entry.get("discovery_pending", [])
+    matches = [item for item in queue if item["path"] == parsed.path]
+    if len(matches) != 1:
+        raise ValueError("Editorial disposition requires exactly one queued path")
+    digests = sorted({rec["sha256"] for _, rec in receipts if rec["url"] == observed})
+    if d["decision"] == "REVIEWED" and not digests:
+        raise ValueError("Reviewed editorial discovery requires an exact-URL content receipt")
+    history = entry.get("discovery_dispositions", [])
+    if not isinstance(history, list) or len(history) >= EDITORIAL_DISPOSITION_LIMIT:
+        raise ValueError("Editorial disposition ledger is full or invalid")
+    record = dict(path=parsed.path, url=observed, decision=d["decision"], reason=d["reason"].strip(),
+                  candidate=matches[0], sha256=digests,
+                  recorded_at=datetime.fromtimestamp(clock(), timezone.utc).isoformat())
+    return [item for item in queue if item["path"] != parsed.path], history + [record]
 
 
 def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compare,
@@ -491,6 +576,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
     def scan_one(source):
         sid, kind = source["id"], source["kind"]
         entry = state["sources"][sid]
+        def work_size():
+            work = entry.get("in_progress", {})
+            return len(work) + sum(len(value["visited"]) for name, value in work.items()
+                                   if name.startswith("permanent_redirect:"))
+        previous_work = work_size()
         access = access_factory(source, entry, hosts, rules, clock=clock, save=save_checkpoint)
         previous = entry.get("head_sha") if kind in ("git", "package-index") else entry.get("index_sha256")
         row = dict(id=sid, previous_sha=previous, current_sha=None, status="UNVERIFIED",
@@ -513,7 +603,7 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                         for path, title in signal["links"].items()
                         if (entry.get("last_discovery") or {}).get("snapshot", {})
                            .get("links", {}).get(path) != title
-                    ][:100]
+                    ]
                     row["changed_path_count"] = len(row["candidates"])
                     row["index_unchanged"] = prior_index == signal["sha256"]
                 else:
@@ -556,7 +646,12 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                         row.update(status="CHANGED_REVIEW_REQUIRED" if changed else "UNRELATED_CHANGES_ONLY",
                                    candidates=changed[:100], changed_path_count=len(changed),
                                    candidate_list_truncated=len(changed) > 100)
-            entry["discovery_pending"] = row["candidates"]
+            if kind == "editorial-content":
+                entry["discovery_pending"] = merge_editorial_pending(
+                    entry.get("discovery_pending", []), row["candidates"],
+                    entry.get("discovery_dispositions", []))
+            else:
+                entry["discovery_pending"] = row["candidates"]
             entry.pop("request_resume", None)
             entry.pop("in_progress", None)
             if "snapshot" in row:
@@ -569,7 +664,10 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                              ((reviewed or {}).get(sid) or {}).get("result") == "BLOCKED")):
                 entry["last_successful_scan"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
         except Deferred as exc:
-            row.update(status=str(exc), not_before=exc.not_before, deferred_at=clock())
+            added = max(0, work_size() - previous_work)
+            row.update(status=str(exc), not_before=exc.not_before, deferred_at=clock(),
+                       checkpoints_added=added,
+                       access_gate_only=getattr(exc, "access_gate_only", False))
             if exc.request is not None:
                 row["deferred_request"] = exc.request
             if exc.http_status is not None:
@@ -610,6 +708,11 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                 row.pop("content_resume_cursor", None)
         revisit_deferred(sources, rows, scan_one, clock, queue_sleep, idle_seconds=0)
     report["sources"] = [rows[source["id"]] for source in sources]
+    report["deferred_queue"] = [
+        {key: row[key] for key in ("id", "status", "not_before", "defer_reason",
+                                  "deferred_request", "checkpoints_added") if key in row}
+        for row in report["sources"] if row["status"] in DEFERRED_STATUSES
+    ]
     report["changed_sources"] = sum(r["status"] in ("CHANGED_REVIEW_REQUIRED", "INITIAL_BASELINE_REVIEW_REQUIRED")
                                     for r in report["sources"])
     report["unchanged_sources"] = sum(r["status"] == "UNCHANGED_SKIP" for r in report["sources"])
@@ -730,6 +833,9 @@ def content_record(config, state, source_id, *, progress=None, permit=None, cloc
                 {k: v for k, v in ledger[key].items() if k != "previous"}]
             rec["previous"] = history
         pending.append((key, rec))
+    disposition = editorial_disposition(entry, src, progress, url, observed, status, pending, clock)
+    if disposition is not None:
+        entry["discovery_pending"], entry["discovery_dispositions"] = disposition
     entry["content_resume_cursor"] = cursor
     for key, rec in pending:
         ledger[key] = rec
@@ -740,7 +846,9 @@ def content_record(config, state, source_id, *, progress=None, permit=None, cloc
     entry["last_result"] = "REVIEW" if 200 <= status < 300 else "BLOCKED"
     access.observe(observed, status, elapsed, {"Retry-After": retry}, save=False)
     return {"status": entry["last_result"], "cursor": cursor,
-            "verified_receipts": len(pending), "complete": False}
+            "verified_receipts": len(pending), "complete": False,
+            **({"discovery_disposition": disposition[1][-1]["decision"]}
+               if disposition is not None else {})}
 
 
 def main() -> int:

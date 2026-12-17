@@ -178,14 +178,19 @@ def scan_source(source: dict, baseline: dict,
     names = catalog_names(document)
     selected = requested_archives(names)
     metadata = {}
-    for key, filename in selected.items():
+    def read_head_or_unavailable(filename):
         try:
-            head = (read_head(filename) if access is None else access.snapshot(
-                "head:" + filename, lambda: fetch_archive_head(filename, access)))
+            return read_head(filename) if access is None else fetch_archive_head(filename, access)
         except urllib.error.HTTPError as error:
             if error.code not in (405, 501):
                 raise
-            head = {"head_unavailable": str(error.code)}
+            return {"head_unavailable": str(error.code)}
+
+    for key, filename in selected.items():
+        # A confirmed no-HEAD response is useful checkpoint evidence as well.
+        # Save it so resuming at the next paced request never repeats it.
+        head = (read_head_or_unavailable(filename) if access is None else access.snapshot(
+            "head:" + filename, lambda: read_head_or_unavailable(filename)))
         metadata[key] = {"filename": filename, **head}
     # Pair dates only with a unique, local filename occurrence in an index row.
     visible_dates = {}

@@ -516,3 +516,9 @@ python3 plugin/tools/sat_source_watch.py --persist-state \
 ```
 
 Použi rovnaký stav, konfiguráciu a prípadné podklady kontroly; pre túto voľbu nevytváraj druhý cyklus. Rovnaký výstupný súbor sa nahradí atomicky. Už vybavené zdroje sa neopakujú; platný serverový limit sa neskracuje, voľba nečaká a počet návratov sa medzi prechodmi nenuluje. V prevádzkovom denníku eviduj `retry_history` a pri zvyšných odkladoch dôvod a `not_before`. Návratový kód 2 stále znamená neúplné obsahové pokrytie, nie koniec ďalšieho povoleného spracovania. Tento krok neposúva úplný checkpoint a nič nepublikuje.
+
+### Kontrola odkladov a nerozhodnutého obsahu
+
+Run report `deferred_queue` a `retry_history` odlišujú naplánovaný termín a pokus bez pokroku od úspešne dokončeného čiastkového HTTP kroku. Po užitočnej práci znova spracuj len splatnú frontu. Produktívny krok nezahadzuj ani nezapočítavaj ako opakovanie bez pokroku; existujúci časový limit a rešpektovanie Retry-After stále platia. Pravidelný rozvrh je štvrtok 06:00 v Europe/Bratislava; už uložené neskoršie serverové termíny sa neskracujú.
+
+Pre redakčné zdroje zostávajú v `discovery_pending` aj odkazy, ktoré z novej stránky zmizli. Úspešne prečítanému presnému URL možno cez `--record-content` pridať `discovery_disposition: {"decision":"REVIEWED","reason":"..."}` spolu s dokladom SHA-256, alebo `OUT_OF_SCOPE` s konkrétnym dôvodom. Nové znenie titulku je nový signál, nie automatické potvrdenie. Plná fronta nesmie prepísať posledný pozorovaný snapshot ani zahodiť nerozhodnutý obsah. Katalóg a produkcia sa tým nemenia.

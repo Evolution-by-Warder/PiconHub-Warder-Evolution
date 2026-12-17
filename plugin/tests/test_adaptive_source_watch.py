@@ -302,6 +302,134 @@ class AdaptiveScanTests(unittest.TestCase):
             self.assertEqual(len(calls), 4)
             self.assertEqual(watch.read_json(st)["sources"]["settled"]["head_sha"], baseline)
 
+    def test_productive_paced_archive_queue_exceeds_stall_budget_without_replay(self):
+        clock = Clock()
+        sid, url = "gioppygio-sat-snp", gio.CATALOG_URL
+        config = {"scan_engine": {"max_inline_gap_seconds": 3},
+                  "sources": [dict(id=sid, kind="site-index", url=url, source_group="sat",
+                                   role="test", initial_interval_seconds=30)]}
+        state = {"sources": {sid: {"url": url}}}
+        calls, waits = [], []
+        def opener(request, timeout):
+            request_url = request.full_url
+            calls.append((request.get_method(), request_url, clock.now))
+            clock.now += 4  # Slow response retains the adaptive 30s interval.
+            return Response(request_url, gio_html if request_url == url else b"",
+                            ETag='"as-checked"', Content_Length=0 if request_url != url else len(gio_html))
+        def factory(*args, **kwargs):
+            return Access(*args, **kwargs, sleep=clock.sleep, connect=opener)
+        def run(previous=None):
+            return watch.scan(config, state, access_factory=factory, clock=clock,
+                              queue_sleep=waits.append, resume_report=previous)
+        report = run()
+        for attempt in range(10):
+            due = report["deferred_queue"][0]["not_before"]
+            clock.now = due - 1
+            count = len(calls)
+            report = run(json.loads(json.dumps(report)))
+            self.assertEqual(len(calls), count)
+            clock.now = due
+            report = run(json.loads(json.dumps(report)))
+            self.assertEqual(len(calls), count + 1)
+        self.assertEqual(report["deferred_queue"], [])
+        self.assertEqual(report["sources"][0]["coverage_status"], "REVIEW")
+        history = report["sources"][0]["retry_history"]
+        self.assertEqual(len(history), 11)
+        self.assertTrue(all(x["progressed"] for x in history[1:-1]))
+        self.assertEqual(len({(method, u) for method, u, _ in calls}), 11)
+        self.assertTrue(all(b[2] - a[2] >= 34 for a, b in zip(calls, calls[1:])))
+        self.assertEqual(waits, [])
+        self.assertEqual(clock.sleeps, [])
+        self.assertNotIn("index_sha256", state["sources"][sid])
+
+    def test_anonymous_permanent_redirect_resumes_only_after_server_deadline(self):
+        clock = Clock()
+        start = clock.now
+        original = "https://forum.example/"
+        target = "https://forum.example/forum/"
+        calls, saved, state, hosts = [], [], {}, {}
+        def connect(request, timeout):
+            url = request.full_url
+            calls.append((url, clock.now))
+            if url == original:
+                raise reject(url, 301, Location=target, Retry_After=60)
+            return Response(url, b"finished")
+        def fetch(state):
+            access = Access({}, state, hosts, connect=connect, clock=clock, sleep=clock.sleep,
+                            save=lambda: saved.append(json.loads(json.dumps(state))))
+            with access.open(Request(original), allowed_url=lambda url: url in {original, target}) as r:
+                return r.read()
+        with self.assertRaises(Deferred) as first:
+            fetch(state)
+        self.assertEqual(first.exception.not_before, start + 60)
+        reloaded = saved[-1]
+        clock.now = start + 59
+        with self.assertRaises(Deferred):
+            fetch(reloaded)
+        clock.now += 1
+        self.assertEqual(fetch(reloaded), b"finished")
+        self.assertEqual(calls, [(original, start), (target, start + 60)])
+        self.assertEqual(reloaded["in_progress"], {})
+        self.assertEqual(clock.sleeps, [])
+
+    def test_redirect_with_query_never_becomes_a_persistent_resume_path(self):
+        clock = Clock()
+        state = {}
+        original = "https://forum.example/"
+        target = "https://forum.example/forum/?temporary=server"
+        def connect(request, timeout):
+            raise reject(request.full_url, 301, Location=target, Retry_After=30)
+        access = Access({}, state, {}, connect=connect, clock=clock, sleep=clock.sleep)
+        with self.assertRaises(Deferred):
+            with access.open(Request(original)):
+                self.fail("unexpected response")
+        self.assertFalse(state.get("in_progress"))
+        self.assertNotIn("temporary", json.dumps(state))
+
+    def test_satdigitalne_no_head_receipt_is_not_replayed_after_a_pacing_gap(self):
+        clock = Clock()
+        url = sat.CATALOG_URL
+        source = dict(id="satdigitalne-sat-picons", kind="http-index", url=url,
+                      source_group="sat", role="test")
+        state = {"url": url}
+        calls = []
+        def connect(request, timeout):
+            method = request.get_method()
+            request_url = request.full_url
+            calls.append((method, request_url))
+            clock.now += 4
+            if method == "HEAD":
+                raise reject(request_url, 405)
+            return Response(request_url, sat_html)
+        access = Access(source, state, {}, {"max_inline_gap_seconds": 0.1},
+                        connect=connect, clock=clock, sleep=clock.sleep)
+        for _ in range(3):
+            with self.assertRaises(Deferred) as caught:
+                sat.scan_source(source, state, access=access)
+            clock.now = caught.exception.not_before
+        self.assertEqual([m for m, _ in calls], ["GET", "HEAD", "HEAD"])
+        self.assertNotEqual(calls[1][1], calls[2][1])
+        self.assertEqual(sum(name.startswith("head:") for name in state["in_progress"]), 2)
+
+    def test_configured_next_cycle_preserves_later_server_limit(self):
+        clock = Clock()
+        clock.now = datetime(2026, 12, 17, 7, tzinfo=timezone.utc).timestamp()
+        policy = {"next_cycle_hour": 6, "retries_per_cycle": 1}
+        access = Access({}, {}, {}, policy, clock=clock, sleep=clock.sleep)
+        url = "https://example.com/archive"
+        with self.assertRaises(Deferred):
+            access.observe(url, 429, headers={"Retry-After": "30"})
+        clock.now += 30
+        with self.assertRaises(Deferred) as repeated:
+            access.observe(url, 429, headers={"Retry-After": "30"})
+        self.assertEqual(repeated.exception.not_before,
+                         datetime(2026, 12, 24, 5, tzinfo=timezone.utc).timestamp())
+        existing = access.state["not_before"] + 7200
+        access.state["not_before"] = existing
+        with self.assertRaises(Deferred) as still_wait:
+            access.before(url)
+        self.assertEqual(still_wait.exception.not_before, existing)
+
     def test_completed_operation_does_not_repeat_after_restart(self):
         clock = Clock()
         url = "https://other.example/file"
