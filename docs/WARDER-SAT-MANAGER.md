@@ -499,3 +499,20 @@ Vtedajšia projektová prekážka bola rozhodnutím vlastníka odstránená. Nov
 **Ostatné zdroje.** V OpenATV/OE-Alliance bol skutočne prečítaný celý pripnutý index 36 balíkov, bez IPK. V Picons Project boli načítané skutočné bajty 20 logo súborov a troch indexov a overené Git blob odtlačky. Boli nájdené zmeny SRP/Disney TV, Glorious TV a nové podklady Thmanyah. Zvyšných päť GitHub vetiev má nezmenené tipy bez dokladu úplnej predchádzajúcej prehliadky, nie automatický SKIP. SatDigitalne poskytol 20 kompletne zahashovaných XZ payloadov, no nie vecné prehľadanie piconov v nich. GioppyGio poskytol HTML a hlavičky 22 kanonických SNP ZIPov, nie ich členov. Reálne sa čítal aj Vhannibal Motor lamedb a cielené tabuľky Hotbird v KingOfSat/LyngSat. Dôkaz od oficiálneho operátora, ktorý by pokryl všetky nálezy a ich distribučné oprávnenia, sa nepotvrdil.
 
 **Stav 10 registrovaných zdrojov:** PASS 1 (iba rozsah indexu), SKIP 0, BLOCKED 1, REVIEW 8. Neúplný opravný audit, nie nový úspešný plánovaný cyklus. Žiadny kontrolný bod, produkčný balík, picon, harmonogram ani online feed sa touto nápravou neposunul.
+
+## 17. 12. 2026 — Návrat k odloženým zdrojom po práci na kandidátoch
+
+Prvý prechod pravidelného cyklu stále spusti z aktuálneho `main`:
+
+```sh
+python3 plugin/tools/sat_source_watch.py --persist-state --output /tmp/warder-sat-source-watch.json
+```
+
+Po kontrole kandidátov a pred uzavretím toho istého cyklu obnov iba splatné odklady:
+
+```sh
+python3 plugin/tools/sat_source_watch.py --persist-state \
+  --resume-due /tmp/warder-sat-source-watch.json --output /tmp/warder-sat-source-watch.json
+```
+
+Použi rovnaký stav, konfiguráciu a prípadné podklady kontroly; pre túto voľbu nevytváraj druhý cyklus. Rovnaký výstupný súbor sa nahradí atomicky. Už vybavené zdroje sa neopakujú; platný serverový limit sa neskracuje, voľba nečaká a počet návratov sa medzi prechodmi nenuluje. V prevádzkovom denníku eviduj `retry_history` a pri zvyšných odkladoch dôvod a `not_before`. Návratový kód 2 stále znamená neúplné obsahové pokrytie, nie koniec ďalšieho povoleného spracovania. Tento krok neposúva úplný checkpoint a nič nepublikuje.

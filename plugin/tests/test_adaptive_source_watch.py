@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -230,6 +231,76 @@ class AdaptiveScanTests(unittest.TestCase):
         rows = {"repeat": {"status": "SOURCE_PACING_NO_ADVANCE", "not_before": clock.now + 13}}
         watch.revisit_deferred([source], rows, lambda _: self.fail("over budget"), clock, clock.sleep)
         self.assertEqual(rows["repeat"]["defer_reason"], "internal_wait_budget_exhausted")
+
+    def test_cli_resume_due_reuses_report_and_only_checks_eligible_sources(self):
+        clock = Clock()
+        start = clock.now
+        urls = {sid: f"https://{sid}.example/news" for sid in ("paced", "limited")}
+        config = {
+            "schema": 1,
+            "scan_engine": {"editorial_discovery": True, "max_inline_gap_seconds": 3},
+            "sources": [dict(id="settled", kind="git", repo="example/picons",
+                             branch="main", include_paths=["logos"])],
+            "supplemental_sources": [
+                dict(id=sid, kind="editorial-content", url=url, cadence="each-cycle",
+                     role="sat-evidence", incremental=True) for sid, url in urls.items()
+            ],
+        }
+        baseline = "a" * 40
+        state = {"schema": 1, "sources": {
+            "settled": dict(repo="example/picons", branch="main", head_sha=baseline),
+            "paced": dict(url=urls["paced"], access={"interval": 30, "last_finished": start}),
+            "limited": dict(url=urls["limited"]),
+        }}
+        calls = []
+        def head(repo, branch):
+            calls.append((repo, clock.now))
+            return baseline
+        def opener(request, timeout):
+            url = request.full_url
+            calls.append((url, clock.now))
+            if url == urls["limited"]:
+                raise reject(url, 429, Retry_After=60)
+            return Response(url, b'<a href="/news/demo">Article</a>')
+        def factory(*args, **kwargs):
+            return Access(*args, **kwargs, sleep=clock.sleep, connect=opener)
+        scan = watch.scan
+        def scan_with_fixtures(*args, **kwargs):
+            return scan(*args, **kwargs, fetch_head=head, access_factory=factory,
+                        clock=clock, queue_sleep=clock.sleep)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(watch, "scan", scan_with_fixtures):
+            cfg, st, out = (Path(tmp) / name for name in ("config.json", "state.json", "report.json"))
+            watch.write_checkpoint(cfg, config)
+            watch.write_checkpoint(st, state)
+            argv = ["sat_source_watch.py", "--config", str(cfg), "--state", str(st),
+                    "--persist-state", "--output", str(out)]
+            def run(resume=False):
+                with patch.object(sys, "argv", argv + (["--resume-due", str(out)] if resume else [])):
+                    self.assertEqual(watch.main(), 2)  # Discovery still isn't PASS.
+                return {row["id"]: row for row in watch.read_json(out)["sources"]}
+            initial = run()
+            self.assertEqual(initial["paced"]["not_before"], start + 30)
+            self.assertEqual(initial["limited"]["not_before"], start + 60)
+            self.assertEqual(run(resume=True), initial)
+            self.assertEqual(calls, [("example/picons", start), (urls["limited"], start)])
+            clock.now += 31  # Another task consumed time, not an idle wait.
+            resumed = run(resume=True)
+            self.assertEqual(calls[-1], (urls["paced"], start + 31))
+            self.assertEqual(resumed["settled"], initial["settled"])
+            self.assertEqual(resumed["limited"], initial["limited"])
+            self.assertEqual(resumed["paced"]["coverage_status"], "REVIEW")
+            self.assertEqual([x["event"] for x in resumed["paced"]["retry_history"]],
+                             ["deferred", "resume"])
+            self.assertEqual(clock.sleeps, [])
+            clock.now = start + 60
+            repeated = run(resume=True)
+            self.assertEqual(calls[-1], (urls["limited"], start + 60))
+            self.assertEqual(repeated["limited"]["defer_reason"], "server_retry_budget_exhausted")
+            self.assertGreaterEqual(repeated["limited"]["not_before"], next_cycle(clock.now))
+            clock.now = repeated["limited"]["not_before"]
+            self.assertEqual(run(resume=True), repeated)  # A new pass cannot reset the cycle budget.
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(watch.read_json(st)["sources"]["settled"]["head_sha"], baseline)
 
     def test_completed_operation_does_not_repeat_after_restart(self):
         clock = Clock()
