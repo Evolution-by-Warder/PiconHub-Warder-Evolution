@@ -1304,6 +1304,10 @@ def validate_destination(path):
         return None
     if value == DEFAULT_DESTINATION:
         return value
+    # FullHDGlass17 may keep its picons in a separate real directory.
+    # This exception is exact and runs after the symlink checks above.
+    if value == "/usr/share/enigma2/hdg17_files/picon":
+        return value if os.path.isdir(value) else None
     protected = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var")
     if value in protected or any(value.startswith(p + os.path.sep) for p in protected):
         return None
