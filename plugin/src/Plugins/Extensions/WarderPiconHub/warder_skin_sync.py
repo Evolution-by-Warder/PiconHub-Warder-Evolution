@@ -268,6 +268,7 @@ DEFAULT_UPDATE_MODE = None
 DEFAULT_STYLE = None
 DEFAULT_RESOLUTION = None
 DEFAULT_DESTINATION = "/usr/share/enigma2/picon"
+FULLHDGLASS_DESTINATION = "/usr/share/enigma2/hdg17_files/picon"
 CHANNEL_RESOLUTION_CHOICES = (
     ("50x30", "50 x 30 - Mini picons"),
     ("220x132", "220 x 132 - Picons"),
@@ -297,7 +298,8 @@ CANAL_PROVIDER_BUNDLE_ASSETS = {
               ("CANALPLUS_SK.png", "CANALPLUS_CZ.png")),
 }
 PICON_DESTINATIONS = (
-    ("/usr/share/enigma2/picon", "Receiver memory"),
+    (DEFAULT_DESTINATION, "Receiver memory"),
+    (FULLHDGLASS_DESTINATION, "FullHDGlass17"),
     ("/media/hdd/picon", "Hard disk"),
     ("/media/usb/picon", "USB storage"),
     ("/media/sdcard/picon", "SD card"),
@@ -1292,6 +1294,9 @@ def validate_destination(path):
     if not os.path.isabs(raw):
         return None
     value = os.path.realpath(raw)
+    # Also support the exact FullHDGlass17 alias to the standard picon directory.
+    if raw == FULLHDGLASS_DESTINATION and value == DEFAULT_DESTINATION:
+        return value if os.path.isdir(value) else None
     # Do not silently follow a user supplied symlink while installing files.
     if value != os.path.abspath(raw):
         return None
@@ -1304,6 +1309,10 @@ def validate_destination(path):
         return None
     if value == DEFAULT_DESTINATION:
         return value
+    # FullHDGlass17 may keep its picons in a separate real directory.
+    # This exception is exact and runs after the symlink checks above.
+    if value == FULLHDGLASS_DESTINATION:
+        return value if os.path.isdir(value) else None
     protected = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var")
     if value in protected or any(value.startswith(p + os.path.sep) for p in protected):
         return None
