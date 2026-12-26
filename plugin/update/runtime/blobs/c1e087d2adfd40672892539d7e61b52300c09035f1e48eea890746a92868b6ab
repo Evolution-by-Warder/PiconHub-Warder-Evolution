@@ -1,0 +1,170 @@
+"""Eight exact recent service refs, three styles, one cache swap.
+The independent signed gallery never alters the existing V3 six-BLACK contract.
+Call the network loader only in the existing worker, never from the timer.
+"""
+from pathlib import Path
+import hashlib,json,os,re,stat,struct,tempfile,threading,base64
+from . import warder_standalone as standalone
+from .warder_podpis import over_ed25519
+
+STYLES=('black','white','mirror_glass')
+COUNT=8
+GALLERY_CACHE=Path('/var/cache/piconhub-warder-evolution/recent-gallery-v1')
+GALLERY_URL=standalone.PARTS_URL.removesuffix('v3.json')+'recent-gallery-v1.json'
+MAX_INDEX=64*1024
+MAX_CACHE=6*1024*1024
+MAX_PNG=512*1024
+HASH=re.compile(r'[a-f0-9]{64}\Z')
+NAME=re.compile(r'[0-9A-F]+(?:_[0-9A-F]+){9}\.png\Z')
+SELECTOR=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z')
+PNG_HEADER=struct.pack('>8sI4sII',b'\x89PNG\r\n\x1a\n',13,b'IHDR',220,132)
+UPDATE_LOCK=threading.Lock()
+
+def require(ok,why):
+    if not ok:raise ValueError(why)
+def sha(b):return hashlib.sha256(b).hexdigest()
+def decode(raw,limit):
+    require(isinstance(raw,bytes) and 0<len(raw)<=limit,'Gallery document size')
+    def unique(pairs):
+        result={}
+        for k,v in pairs:
+            require(k not in result,'Duplicate gallery field')
+            result[k]=v
+        return result
+    return json.loads(raw,object_pairs_hook=unique)
+def verify_png(raw,digest):
+    require(33<=len(raw)<=MAX_PNG and raw[:24]==PNG_HEADER and sha(raw)==digest,'Invalid exact gallery PNG')
+    return raw
+def validate(doc,catalogue=None,raw_catalogue=None):
+    require(isinstance(doc,dict) and set(doc)=={'format','catalogue_sha256','catalogue_release_tag','latest_source','items'} and doc['format']=='warder-picon-gallery-v1','Wrong gallery format')
+    require(isinstance(doc['catalogue_sha256'],str) and HASH.fullmatch(doc['catalogue_sha256']) and isinstance(doc['catalogue_release_tag'],str) and standalone.match(standalone.RELEASE_TAG_PATTERN,doc['catalogue_release_tag']),'Invalid catalogue identity')
+    require(doc['latest_source']=='same-published-batch' or doc['latest_source']=='chronological-release-ledger','Invalid gallery ranking authority')
+    if catalogue is not None:
+        require(sha(raw_catalogue)==doc['catalogue_sha256'] and catalogue['release_tag']==doc['catalogue_release_tag'],'Gallery belongs to another V3 catalogue')
+        bindings={(r['selector_id'],r['family'],r['resolution'],r['sha256']) for r in catalogue['channels']}
+    names=set();items=doc['items']
+    require(isinstance(items,list) and len(items)==COUNT,'Gallery must contain exactly eight station identities')
+    for row in items:
+        require(isinstance(row,dict) and set(row)=={'selector','name','variants'},'Invalid gallery station')
+        selector,name=row['selector'],row['name']
+        require(isinstance(selector,str) and SELECTOR.fullmatch(selector) and isinstance(name,str) and NAME.fullmatch(name) and name not in names,'Duplicate or invalid exact station identity')
+        names.add(name)
+        require(isinstance(row['variants'],dict) and set(row['variants'])==set(STYLES),'Incomplete station styles')
+        for style in STYLES:
+            r=row['variants'][style]
+            require(isinstance(r,dict) and set(r)=={'name','method','png_bytes','png_sha256','zip_sha256','zip_bytes','start','length'} and r['name']==name,'Invalid range receipt')
+            require(all(isinstance(r[k],str) and HASH.fullmatch(r[k]) for k in ('png_sha256','zip_sha256')),'Invalid range digest')
+            require(all(type(r[k]) is int for k in ('method','png_bytes','zip_bytes','start','length')) and r['method'] in (0,8) and 33<=r['png_bytes']<=MAX_PNG and 0<r['length']<=MAX_PNG+1024 and 0<=r['start']<=r['zip_bytes']-r['length'] and 0<r['zip_bytes']<=standalone.MAX_MIRROR_CHANNEL_ARCHIVE,'Invalid range bounds')
+            require(r['method']!=0 or r['length']==r['png_bytes'],'Invalid stored PNG range')
+            if catalogue is not None:
+                require((selector,'channel-'+style,'220x132',r['zip_sha256']) in bindings and catalogue['assets'][r['zip_sha256']]==r['zip_bytes'],'Range not bound to exact signed selector and style')
+    if catalogue is not None:
+        require(len(catalogue['recent_black'])==6 and [row['variants']['black'] for row in items[:6]]==catalogue['recent_black'],'Gallery order differs from six signed recent BLACK rows')
+    return doc
+def parse_signed(raw,sig,cat_raw,cat_sig):
+    require(isinstance(sig,bytes) and len(sig)==64 and isinstance(cat_sig,bytes) and len(cat_sig)==64,'Signature size')
+    require(isinstance(raw,bytes) and 0<len(raw)<=MAX_INDEX and isinstance(cat_raw,bytes) and 0<len(cat_raw)<=standalone.MAX_CATALOGUE,'Gallery/catalogue size')
+    key=standalone.TRUSTED_DATA_KEY
+    require(over_ed25519(key,raw,sig) is None and over_ed25519(key,cat_raw,cat_sig) is None,'Untrusted gallery/catalogue')
+    cat=standalone.validate(standalone.untrusted_json(cat_raw),multipart=True)
+    return validate(decode(raw,MAX_INDEX),cat,cat_raw)
+def digests(doc):
+    return [row['variants'][style]['png_sha256'] for style in STYLES for row in doc['items']]
+def bounded(path,limit):
+    fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as f:
+        s=os.fstat(f.fileno())
+        require(stat.S_ISREG(s.st_mode) and s.st_size<=limit,'Unsafe or oversized gallery cache file')
+        data=f.read(limit+1);require(len(data)<=limit,'Gallery cache file size')
+        return data
+def paths(folder,doc):
+    result=[]
+    for h in digests(doc):
+        p=folder/(h+'.png');verify_png(bounded(p,MAX_PNG),h);result.append(p)
+    return result
+def _bundled(root):
+    try:
+        folder=Path(root)/'images/recent-gallery'
+        doc=validate(decode(bounded(folder/'sources.json',MAX_INDEX),MAX_INDEX))
+        return paths(folder,doc),doc
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return [],None
+def _cached(folder):
+    try:
+        # Metadata and signed V3 record travel together in a single atomic
+        # pointer. Corruption leaves the immutable bundled fallback available.
+        saved=decode(bounded(folder/'manifest.json',MAX_CACHE),MAX_CACHE)
+        require(set(saved)=={'raw','sig','catalogue','catalogue_sig','previous'},'Invalid gallery cache')
+        raw,sig,cat_raw,cat_sig=(base64.b64decode(saved[k],validate=True) for k in ('raw','sig','catalogue','catalogue_sig'))
+        doc=parse_signed(raw,sig,cat_raw,cat_sig)
+        previous=saved['previous']
+        require(isinstance(previous,list) and len(previous)<=COUNT*len(STYLES) and all(isinstance(h,str) and HASH.fullmatch(h) for h in previous),'Invalid previous gallery digests')
+        return paths(folder,doc),doc
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return [],None
+def atomic(path,data):
+    fd,tmp=tempfile.mkstemp(prefix='.gallery-',dir=str(path.parent))
+    try:
+        with os.fdopen(fd,'wb') as f:f.write(data);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        try:os.unlink(tmp)
+        except FileNotFoundError:pass
+def current_gallery_recent(root,folder=GALLERY_CACHE):
+    folder=Path(folder)
+    cached,_=_cached(folder)
+    return cached or _bundled(root)[0]
+def _client():
+    c=standalone.IndexedCatalogueClient(standalone.TRUSTED_DATA_KEY,standalone.TRUSTED_DATA_KEY_SHA256,over_ed25519,multipart=True)
+    c.refresh();return c
+def load_gallery_recent(root,folder=GALLERY_CACHE,client_factory=_client):
+    """Fetch metadata once per worker check; never download during cycling."""
+    folder=Path(folder)
+    with UPDATE_LOCK:
+        old,previous=_cached(folder)
+        seed,seed_doc=_bundled(root)
+        try:
+            # Retry a signed pair once on catalogue/metadata publication race.
+            for attempt in range(2):
+                c=client_factory();cat_raw,cat_sig=c._verified_envelope
+                rev=sha(cat_raw)
+                if previous and previous['catalogue_sha256']==rev:return old
+                if seed_doc and seed_doc['catalogue_sha256']==rev and not old:return seed
+                try:
+                    sig=c._read_exact_source(GALLERY_URL+'.sig',64)
+                    raw=c._read_exact_source(GALLERY_URL,MAX_INDEX)
+                    doc=parse_signed(raw,sig,cat_raw,cat_sig)
+                    break
+                except (OSError,ValueError,TypeError,KeyError):
+                    if attempt:raise
+            # Reuse exact verified files from cache and bundle. Download only
+            # genuinely different SHA-256 objects.
+            known={p.stem:p for p in [*seed,*old]}
+            needed={}
+            for row in doc['items']:
+                for style in STYLES:
+                    r=row['variants'][style];h=r['png_sha256']
+                    if h in needed:continue
+                    local=known.get(h)
+                    if local is None:
+                        p=folder/(h+'.png')
+                        try:needed[h]=verify_png(bounded(p,MAX_PNG),h)
+                        except (OSError,ValueError):needed[h]=verify_png(c.indexed_image(r),h)
+                    else:needed[h]=verify_png(bounded(local,MAX_PNG),h)
+            folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+            require(folder.is_dir() and not folder.is_symlink(),'Unsafe gallery cache directory')
+            for h,b in needed.items():
+                target=folder/(h+'.png')
+                try:verify_png(bounded(target,MAX_PNG),h)
+                except (OSError,ValueError):atomic(target,b)
+            result=paths(folder,doc)
+            envelope={k:base64.b64encode(v).decode('ascii') for k,v in [('raw',raw),('sig',sig),('catalogue',cat_raw),('catalogue_sig',cat_sig)]}
+            # Keep last complete generation (old screens can still display it),
+            # then prune older unreferenced content; never clear on failure.
+            retained=set(p.stem for p in old)
+            envelope['previous']=sorted(retained)
+            atomic(folder/'manifest.json',(json.dumps(envelope,sort_keys=True,separators=(',',':'))+'\n').encode())
+            for p in folder.glob('*.png'):
+                if HASH.fullmatch(p.stem) and p.stem not in needed and p.stem not in retained:
+                    try:p.unlink()
+                    except OSError:pass
+            return result
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):return old or seed
