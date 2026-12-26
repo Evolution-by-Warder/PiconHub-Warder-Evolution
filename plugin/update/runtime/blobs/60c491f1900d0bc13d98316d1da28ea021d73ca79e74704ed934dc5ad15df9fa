@@ -1,0 +1,207 @@
+"""PiconHub-owned rounded list and scrollbar visuals, without changing native navigation."""
+from pathlib import Path
+from Components.MenuList import MenuList
+from Components.MultiContent import MultiContentEntryPixmapAlphaBlend, MultiContentEntryText
+from Components.ScrollLabel import ScrollLabel
+from Tools.LoadPixmap import LoadPixmap
+from enigma import BT_SCALE, RT_HALIGN_LEFT, RT_VALIGN_CENTER, gFont,eListbox,eListboxPythonMultiContent,ePixmap,ePoint,eSize,getDesktop
+from skin import parseColor
+
+ART=Path(__file__).parent/'images'/'warder-gold'
+
+def suffix():
+    return 'fhd' if getDesktop(0).size().width()>=1600 else 'hd'
+
+class RoundedBar:
+    """Six tiny, shared sprites; the caps never stretch with thumb height."""
+    def __init__(self,parent):
+        self.parts=[];self.signature=None
+        s=suffix();self.width=12 if s=='fhd' else 8;self.cap=self.width//2
+        for kind in ('track','thumb'):
+            for part in ('top','body','bottom'):
+                p=ePixmap(parent)
+                p.setPixmap(LoadPixmap(path=str(ART/('scroll-'+kind+'-'+part+'-'+s+'.png'))))
+                p.setScale(1)
+                alpha=getattr(p,'setAlphatest',None)
+                if callable(alpha):alpha(2)
+                p.setZPosition(3 if kind=='thumb' else 2);p.hide();self.parts.append(p)
+
+    def hide(self):
+        for p in self.parts:p.hide()
+        self.signature=None
+
+    def draw(self,x,y,height,total,page,pos):
+        cap=self.cap;width=self.width
+        if total<=page or page<=0 or height<2*cap+1:
+            self.hide();return
+        thumb=max(2*cap+1,min(height,round(height*page/total)))
+        offset=round((height-thumb)*max(0,min(pos,total-page))/(total-page))
+        sig=(x,y,height,thumb,offset)
+        if sig==self.signature:return
+        for parts,start,h in ((self.parts[:3],y,height),(self.parts[3:],y+offset,thumb)):
+            for p,yy,hh in zip(parts,(start,start+cap,start+h-cap),(cap,h-2*cap,cap)):
+                p.move(ePoint(x,yy));p.resize(eSize(width,hh));p.show()
+        self.signature=sig
+
+class RoundedMenuList(MenuList):
+    """The selected-row image is the first content element, not a native
+    selectionPixmap (whose height is cached by some DreamOS listboxes)."""
+    def __init__(self,scale,style='selected-dialog'):
+        self._scale=scale;self._style=style;self._rows=[];self._focused=-1
+        self._updating=False;self._cache={};self._bar=None
+        super().__init__([],enableWrapAround=True,content=eListboxPythonMultiContent)
+        self.onSelectionChanged.append(self._focus_changed)
+
+    def _render(self,index,active):
+        item=self._rows[index]
+        if not active:return list(item)
+        geometry={'selected-main':(1096,100),'selected-picker':(1096,60),'selected-dialog':(986,60),'selected-update':(1456,50)}
+        w,h=geometry[self._style]
+        pic=self._cache.get(self._style)
+        if pic is None:
+            pic=LoadPixmap(path=str(ART/(self._style+'-'+suffix()+'.png')))
+            self._cache[self._style]=pic
+        result=[item[0]]
+        if pic is not None:
+            result.append(MultiContentEntryPixmapAlphaBlend(pos=(0,0),size=(round(w*self._scale),round(h*self._scale)),png=pic,flags=BT_SCALE))
+        for entry in item[1:]:
+            if entry[0]==eListboxPythonMultiContent.TYPE_TEXT and len(entry)>9 and entry[9] is not None:
+                entry=entry[:8]+(entry[9],)+entry[9:]
+            result.append(entry)
+        return result
+
+    def _index(self):
+        return min(max(0,self.getSelectionIndex()),len(self._rows)-1) if self._rows else -1
+
+    def setList(self,rows):
+        self._updating=True
+        try:
+            index=min(max(0,self.getSelectionIndex()),len(rows)-1) if rows else -1
+            self._rows=list(rows);self._focused=index
+            super().setList([self._render(i,i==index) for i in range(len(rows))])
+        finally:self._updating=False
+        self._focus_changed()
+
+    def _focus_changed(self):
+        if self._updating:return
+        index=self._index();old=self._focused
+        self._sync_bar()
+        if old==index:return
+        self._focused=index
+        changed=[]
+        for i in (old,index):
+            if 0<=i<len(self._rows):
+                self.list[i]=self._render(i,i==index);changed.append(i)
+        invalidate=getattr(self.l,'invalidateEntry',None)
+        if callable(invalidate):
+            for i in changed:invalidate(i)
+        elif self.instance is not None:
+            self._updating=True
+            try:
+                super().setList(self.list)
+                self.moveToIndex(index)
+            finally:self._updating=False
+
+    def use_style(self,style):
+        self._style=style
+        # Picker rebuild follows immediately; do not redraw old rows with new height.
+
+    def applySkin(self,desktop,parent):
+        optional={'scrollbarRadius':'setScrollbarRadius','scrollbarForegroundColor':'setScrollbarForegroundColor',
+                  'scrollbarBackgroundColor':'setScrollbarBackgroundColor','scrollbarWidth':'setScrollbarWidth',
+                  'scrollbarBorderColor':'setScrollbarBorderColor','scrollbarBorderWidth':'setScrollbarBorderWidth'}
+        if self.skinAttributes is not None:
+            self.skinAttributes=[(k,v) for k,v in self.skinAttributes if k not in optional or callable(getattr(self.instance,optional[k],None))]
+        result=super().applySkin(desktop,parent)
+        setter=getattr(self.instance,'setSelectionEnable',None)
+        if callable(setter):setter(False)
+        # The same rounded slider is used for listboxes and scrolling text.
+        try:
+            bar=RoundedBar(self.instance)
+            self.instance.setScrollbarMode(eListbox.showNever)
+            self._bar=bar
+        except (AttributeError,TypeError,RuntimeError):self._bar=None
+        self._focus_changed()
+        return result
+
+    def _sync_bar(self):
+        if self._bar is None or self.instance is None:return
+        size=self.instance.size();height=size.height()
+        row_height=round((100 if self._style=='selected-main' else 50 if self._style=='selected-update' else 60)*self._scale)
+        page=max(1,height//row_height);index=max(0,self._index())
+        get_top=getattr(self.instance,'getTopIndex',None)
+        get_entry=getattr(self.instance,'getEntryTop',None)
+        top=index//page*page
+        if callable(get_top):
+            found=get_top()
+            if isinstance(found,int) and found>=0:top=found
+        elif callable(get_entry):
+            found=get_entry()
+            if isinstance(found,int) and found>=0:top=max(0,index-found//row_height)
+        self._bar.draw(size.width()-self._bar.width-2,0,height,len(self._rows),page,top)
+
+    def preWidgetRemove(self,instance):
+        if self._bar is not None:self._bar.hide();self._bar=None
+        return super().preWidgetRemove(instance)
+
+class RoundedNoticeList(RoundedMenuList):
+    """Adapter retaining the native MessageBox (label, result) contract."""
+    def __init__(self,scale,choices):
+        super().__init__(scale,'selected-update')
+        self.l.setFont(0,gFont('Regular',round(32*scale)))
+        self.l.setItemHeight(round(50*scale))
+        self.setList(choices)
+
+    def setList(self,choices):
+        s=self._scale
+        super().setList([[row,MultiContentEntryText(pos=(round(16*s),0),size=(round(1420*s),round(50*s)),font=0,flags=RT_HALIGN_LEFT|RT_VALIGN_CENTER,text=str(row[0]))] for row in choices])
+
+    def getCurrent(self):
+        row=super().getCurrent()
+        return row[0] if row else None
+
+class RoundedScrollLabel(ScrollLabel):
+    """Reuse native wrapping, paging and positioning. Only the native slider
+    is hidden; the shared Warder bar is rendered in its exact position."""
+    def __init__(self,*args,**kwargs):
+        self._bar=None
+        super().__init__(*args,**kwargs)
+
+    def applySkin(self,desktop,parent):
+        result=super().applySkin(desktop,parent)
+        if getattr(self,'scrollbar',None) is not None and self.instance is not None:
+            try:self._bar=RoundedBar(self.instance)
+            except (AttributeError,TypeError,RuntimeError):
+                self._bar=None
+                for method,col in (('setForegroundColor','#00b89b56'),('setBackgroundColor','#00211d16'),('setBorderColor','#00574a30')):
+                    fn=getattr(self.scrollbar,method,None)
+                    if callable(fn):fn(parseColor(col))
+        self._sync_bar()
+        return result
+
+    def _sync_bar(self):
+        if self._bar is None:return
+        bar=self.scrollbar;bar.hide()
+        total=getattr(self,'totalTextHeight',getattr(self,'TotalTextHeight',0))
+        page=getattr(self,'pageHeight',0)
+        pos=getattr(self,'currentPosition',getattr(self,'curPos',0))
+        if not isinstance(total,(int,float)) or not isinstance(page,(int,float)) or total<=page or page<=0:
+            self._bar.hide();return
+        x=bar.position().x()+max(0,(bar.size().width()-self._bar.width)//2)
+        self._bar.draw(x,bar.position().y(),bar.size().height(),total,page,pos)
+
+    def updateScrollbar(self,*args,**kwargs):
+        if self._bar is not None:self._sync_bar()
+        else:return super().updateScrollbar(*args,**kwargs)
+
+    def setText(self,*args,**kwargs):
+        result=super().setText(*args,**kwargs);self._sync_bar();return result
+    def setPos(self,*args,**kwargs):
+        result=super().setPos(*args,**kwargs);self._sync_bar();return result
+    def pageUp(self,*args,**kwargs):
+        result=super().pageUp(*args,**kwargs);self._sync_bar();return result
+    def pageDown(self,*args,**kwargs):
+        result=super().pageDown(*args,**kwargs);self._sync_bar();return result
+    def GUIdelete(self,*args,**kwargs):
+        if self._bar is not None:self._bar.hide();self._bar=None
+        return super().GUIdelete(*args,**kwargs)

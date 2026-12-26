@@ -1,0 +1,154 @@
+"""Private, explicitly allowlisted configuration transitions for Warder products."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+
+BASE = Path('/etc/enigma2')
+_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+def _directory(path):
+    if path.resolve() != path:
+        raise OSError('Redirected Warder configuration directory')
+    meta = path.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
+        raise OSError('Unprotected Warder configuration directory')
+
+
+def private_dir(product, *, base=None):
+    if not re.fullmatch(r'[a-z][a-z0-9-]{0,40}', product):
+        raise ValueError('Invalid Warder product identifier')
+    base = BASE if base is None else Path(base)
+    _directory(base)
+    path = base / ('warder-' + product)
+    path.mkdir(mode=0o700, exist_ok=True)
+    _directory(path)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    return path
+
+
+def _read(fd, maximum, output=None):
+    meta = os.fstat(fd)
+    if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+            or meta.st_nlink != 1 or meta.st_size > maximum or meta.st_mode & 0o022):
+        raise OSError('Unsafe Warder configuration file')
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
+    remaining = maximum
+    while True:
+        data = os.read(fd, min(32768, remaining + 1))
+        if not data:
+            break
+        remaining -= len(data)
+        if remaining < 0:
+            raise OSError('Warder configuration exceeds size limit')
+        digest.update(data)
+        if output is not None:
+            output.write(data)
+    after = os.fstat(fd)
+    if _identity(meta) != _identity(after):
+        raise OSError('Warder configuration changed during migration')
+    return meta, digest.digest()
+
+
+def _identity(meta):
+    return meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns
+
+
+def _sync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def config_file(product, name, old=None, *, limit=1024 * 1024, base=None, remove=True):
+    """Publish without replacing other data. Delete only a verified old copy."""
+    if not name or Path(name).name != name or name in ('.', '..'):
+        raise ValueError('Invalid Warder configuration filename')
+    folder = private_dir(product, base=base)
+    dest = folder / name
+    lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _migrate(folder, dest, old, limit, remove)
+    finally:
+        os.close(lock)
+
+
+def _migrate(folder, dest, old, limit, remove):
+    source = None
+    temporary = None
+    if old is not None:
+        old = Path(old)
+        if old != dest:
+            try:
+                _directory(old.parent)
+                source = os.open(old, _FLAGS)
+            except FileNotFoundError:
+                pass
+    try:
+        if source is not None and not os.path.lexists(dest):
+            # One deterministic private staging name enables power-loss recovery
+            # without keeping copies of personal data. Never adopt its bytes.
+            temporary = folder / ('.' + dest.name + '.migration')
+            if os.path.lexists(temporary):
+                meta = temporary.lstat()
+                if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
+                    temporary = None
+                    raise OSError('Unsafe Warder migration stage')
+                temporary.unlink()
+            with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as out:
+                previous, digest = _read(source, limit, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.link(temporary, dest, follow_symlinks=False)
+            temporary.unlink()
+            temporary = None
+            _sync(folder)
+        elif source is not None:
+            previous, digest = _read(source, limit)
+        if os.path.lexists(dest):
+            # Power loss after publication may leave two links to the same
+            # staging inode. Remove only our verified staging name.
+            stage = folder / ('.' + dest.name + '.migration')
+            if os.path.lexists(stage):
+                meta = stage.lstat()
+                current = dest.lstat()
+                if (stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid()
+                        and not meta.st_mode & 0o077 and meta.st_nlink == 2
+                        and (meta.st_dev, meta.st_ino) == (current.st_dev, current.st_ino)):
+                    stage.unlink()
+            fd = os.open(dest, _FLAGS)
+            try:
+                meta = os.fstat(fd)
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or meta.st_nlink != 1 or meta.st_size > limit or meta.st_mode & 0o022):
+                    raise OSError('Unsafe Warder configuration file')
+                verified = _read(fd, limit)[1] if source is not None else None
+                if source is not None and (digest != verified or _identity(previous) != _identity(old.lstat())):
+                    raise OSError('Conflicting Warder configuration; both files retained')
+                if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                    os.fchmod(fd, 0o600)
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        if source is not None and remove:
+            _sync(folder)
+            old.unlink()
+            _sync(old.parent)
+        return dest
+    finally:
+        if source is not None:
+            os.close(source)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

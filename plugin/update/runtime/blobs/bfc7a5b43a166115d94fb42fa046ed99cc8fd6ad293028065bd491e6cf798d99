@@ -1,0 +1,148 @@
+"""Native Enigma2 XML layout, scaled from Full HD to the receiver desktop."""
+from .warder_i18n import _, localize_skin
+from xml.sax.saxutils import escape
+from pathlib import Path
+
+
+"""Warder Media Portal visual family; existing PiconHub control geometry."""
+def main_skin(width=1920, height=1080):
+    sx, sy = width / 1920.0, height / 1080.0
+    def box(x,y,w,h):
+        return 'position="%d,%d" size="%d,%d"' % (round(x*sx),round(y*sy),round(w*sx),round(h*sy))
+    suffix='fhd' if width>=1600 else 'hd'
+    def asset(name):
+        return escape(str(Path(__file__).parent/'images'/'warder-gold'/(name+'-'+suffix+'.png')), {'"':'&quot;'})
+    def pix(name,x,y,w,h,z=1):
+        return '<ePixmap pixmap="%s" %s scale="1" alphatest="blend" zPosition="%d" />'%(asset(name),box(x,y,w,h),z)
+    def label(name,x,y,w,h,font=30,text=None,color="#00eeeeee",align="left"):
+        nowrap='noWrap="1" ' if name in ("day","date","clock","seconds","version") else ""
+        identity='name="%s"'%name if name else 'text="%s"'%escape(text or "",{'"':'&quot;'})
+        return '<%s %s %s %sfont="Regular;%d" foregroundColor="%s" transparent="1" valign="center" halign="%s" zPosition="3" />'%("widget" if name else "eLabel",identity,box(x,y,w,h),nowrap,round(font*sy),color,align)
+    def fill(x,y,w,h,color,z=2):
+        return '<eLabel %s backgroundColor="%s" zPosition="%d" />'%(box(x,y,w,h),color,z)
+    gold="#00d8c394"
+    out=['<screen position="0,0" size="%d,%d" title="PiconHub Warder Evolution" flags="wfNoBorder" backgroundColor="#00050506">'%(width,height),
+         '<widget name="background" %s zPosition="0" />'%box(0,0,1920,1080),
+         pix('recent-panel',48,162,1824,144),pix('main-panel',48,322,1165,579),pix('detail-panel',1230,322,642,579),
+         label("day",1110,20,270,35,25,align="right"),label("date",980,55,400,35,24,align="right"),
+         label("clock",1398,20,190,70,62,align="center"),label("seconds",1590,39,66,51,38),
+         label(None,1680,20,210,35,25,text=_("Verzia: %s")%"",color="#0045b9ff",align="center"),
+         label("version",1680,55,210,35,24,color="#0045b9ff",align="center"),
+         label(None,72,194,470,91,30,text=_("Posledné pridané\npicony"),color=gold)]
+    for number in range(8):
+        x=550+number*164
+        out += [pix('recent-frame',x+12,189,146,90,2),
+                '<widget name="recent%d" %s alphatest="blend" zPosition="3" />'%(number,box(x+15,192,140,84))]
+    for number in range(1,5):
+        x=70+(number-1)*280
+        out += ['<widget name="profile_bg%d" %s alphatest="blend" zPosition="2" />'%(number,box(x,337,270,46)),
+                '<widget name="profile%d" %s font="Regular;%d" foregroundColor="%s" transparent="1" valign="center" halign="center" noWrap="1" zPosition="3" />'%(number,box(x+1,338,268,44),round(24*sy),gold),
+                '<widget name="profile_mark%d" %s font="Regular;%d" foregroundColor="%s" transparent="1" valign="center" halign="center" noWrap="1" zPosition="3" />'%(number,box(x+28,338,36,44),round(24*sy),gold)]
+    list_top=round(390*sy);list_height=5*round(100*sy)
+    for y in (490,590,690,790):out.append(fill(145,y,1010,1,"#003e382a"))
+    out += ['<widget name="picker_cover" %s alphatest="blend" zPosition="4" />'%box(60,332,1140,555),
+            label("picker_title",80,340,1100,55,30,color=gold).replace('zPosition="3"','zPosition="5"'),
+            '<widget name="panel_progress" %s foregroundColor="%s" backgroundColor="#00121212" transparent="0" borderWidth="1" zPosition="5" />'%(box(85,856,1090,20),gold),
+            '<widget name="panel_text" %s font="Regular;%d" foregroundColor="#00eeeeee" transparent="1" scrollbarMode="showOnDemand" scrollbarWidth="12" scrollbarMargin="8" zPosition="5" />'%(box(85,410,1090,440),round(28*sy)),
+            '<widget name="list" position="%d,%d" size="%d,%d" transparent="1" scrollbarMode="showOnDemand" scrollbarWidth="%d" scrollbarRadius="%d" scrollbarForegroundColor="%s" scrollbarBackgroundColor="#211d16" enableWrapAround="1" foregroundColor="#00eeeeee" foregroundColorSelected="#00ffffff" backgroundColor="#080808" backgroundColorSelected="#ff000000" zPosition="5" />'%(round(70*sx),list_top,round(1120*sx),list_height,max(6,round(12*sx)),max(3,round(6*sx)),gold),
+            label(None,1280,350,550,60,36,text=_("Náhľad piconu"),color=gold),
+            fill(1280,425,540,2,"#00b89b56"),
+            '<widget name="preview_frame" %s alphatest="blend" zPosition="2" />'%box(1337,474,406,246),
+            '<widget name="preview" %s alphatest="blend" zPosition="3" />'%box(1320,465,440,264),
+            '<widget name="brand_logo" %s transparent="1" zPosition="4" />'%box(1305,450,470,294),
+            label("preview_caption",1270,750,560,44,23,color=gold,align="center"),
+            label("summary",1280,805,550,70,25,color="#00c8c0aa"),
+            fill(60,916,4,34,gold,3),label("status",80,910,1780,45,25,color=gold),
+            label("navigation_hint",60,952,1800,38,22,color="#00c8c0aa"),fill(48,990,1824,2,"#00b89b56")]
+    for name,x,color in (("red",60,"#00f1767a"),("green",520,"#0072d697"),("yellow",980,"#00f4cf67"),("blue",1440,"#0066bbff")):
+        out += ['<widget name="footer_%s" %s backgroundColor="#00050506" zPosition="2" />'%(name,box(x,1010,420,60)),
+                '<widget name="line_%s" %s backgroundColor="%s" zPosition="3" />'%(name,box(x,1014,420,3),color),
+                label("key_"+name,x+10,1018,400,45,28,color=color,align="center")]
+    return localize_skin("\n".join(out+["</screen>"]))
+
+
+POPUP_BACKGROUND = "#00121212"
+
+
+def dialog_skin(width, height, rows=8, multiple=False, kind="choice", title="Výber"):
+    """One opaque popup style, including every child text and list widget.
+
+    Explicit backgrounds prevent receiver skins from supplying translucent TV
+    backdrops to labels, ScrollLabel children or the unselected list rows.
+    """
+    scale = min(width / 1920.0, height / 1080.0)
+    visible_rows = max(1, min(rows, 8))
+    w, h = 1050, 170 + visible_rows*60
+    def box(x,y,wide,high,pixel_height=None):
+        return 'position="%d,%d" size="%d,%d"' % (round(x*scale),round(y*scale),round(wide*scale),round(high*scale) if pixel_height is None else pixel_height)
+    def widget(name,x,y,wide,high,font=24,color="#00ffffff",extra="",pixel_height=None):
+        font_attr = 'font="Regular;%d"' % round(font*scale) if font is not None else ""
+        return '<widget name="%s" %s %s foregroundColor="%s" backgroundColor="%s" transparent="0" zPosition="2" %s />' % (
+            name,box(x,y,wide,high,pixel_height),font_attr,color,POPUP_BACKGROUND,extra)
+    suffix='fhd' if width>=1600 else 'hd'
+    def asset(name):
+        return escape(str(Path(__file__).parent/'images'/'warder-gold'/(name+'-'+suffix+'.png')), {'"':'&quot;'})
+    out=['<screen position="center,center" size="%d,%d" title="%s" flags="wfNoBorder" backgroundColor="%s">' %
+         (round(w*scale),round(h*scale),escape(_(title),{'"':'&quot;'}),POPUP_BACKGROUND),
+         '<ePixmap %s pixmap="%s" scale="1" alphatest="blend" zPosition="0" />' % (box(0,0,w,h),asset('dialog-panel')),
+         widget("title",25,15,1000,50,32,"#00d8c394"),
+         '<eLabel %s backgroundColor="#00b89b56" zPosition="2" />' % box(20,70,1010,2)]
+    if kind in ("progress","install"):
+        out.append(widget("status",25,85,1000,h-235 if kind=="progress" else h-160,24 if kind=="progress" else 28,
+                          extra='scrollbarMode="showOnDemand"' if kind=="progress" else ""))
+        if kind=="progress":
+            out.append('<widget name="progress" %s foregroundColor="#00b89b56" backgroundColor="%s" transparent="0" borderWidth="1" />' % (box(25,h-135,1000,26),POPUP_BACKGROUND))
+        footer=[("hint_red",25,490,"#00f1767a")]
+        if kind=="progress":footer.append(("hint_blue",535,490,"#0066bbff"))
+    else:
+        # Match MenuList's rounded pixel row height, after desktop scaling.
+        # ScrollLabel owns its text pagination and keeps the full text viewport.
+        out.append(widget("list",20,80,1010,h-150,25 if kind=="text" else None,
+                          extra=(('scrollbarMode="showOnDemand" scrollbarWidth="%d" scrollbarMargin="%d"' % (max(6,round(12*scale)),max(4,round(8*scale)))) if kind=="text" else ('scrollbarMode="showOnDemand" scrollbarWidth="%d" scrollbarRadius="%d" scrollbarForegroundColor="#00d8c394" scrollbarBackgroundColor="#211d16" enableWrapAround="1" foregroundColorSelected="#00ffffff" backgroundColorSelected="#ff000000"' % (max(6,round(12*scale)),max(3,round(6*scale))))),
+                          pixel_height=None if kind=="text" else visible_rows*round(60*scale)).replace('transparent="0"','transparent="1"'))
+        if kind=="text":
+            footer=[("hint_red",25,1000,"#00f1767a")]
+        elif multiple or kind=="directory":
+            footer=[("hint_ok",25,210,"#00ffffff"),("hint_green",245,440,"#0072d697"),("hint_red",695,330,"#00f1767a")]
+        else:
+            footer=[("hint_ok",25,490,"#00ffffff"),("hint_red",535,490,"#00f1767a")]
+    # Equal footer slots keep the action centered in its own visual position.
+    slot_width = (1000 - 20*(len(footer)-1)) / len(footer)
+    out.extend(widget(name,25+index*(slot_width+20),h-55,slot_width,45,24,color,
+                      extra='halign="center" valign="center" noWrap="1"')
+               for index,(name,x,wide,color) in enumerate(footer))
+    return localize_skin("\n".join(out+["</screen>"]))
+
+
+def update_skin(width, height, kind="message", version=""):
+    """Full-screen Warder update family, independent of the active TV skin."""
+    sx, sy = width / 1920.0, height / 1080.0
+    def box(x,y,w,h,pixel_height=None):
+        return 'position="%d,%d" size="%d,%d"' % (round(x*sx),round(y*sy),round(w*sx),round(h*sy) if pixel_height is None else pixel_height)
+    def label(name,x,y,w,h,font=30,color="#00ffffff",extra="",pixel_height=None):
+        return '<widget name="%s" %s font="Regular;%d" foregroundColor="%s" backgroundColor="%s" transparent="0" zPosition="5" %s />' % (name,box(x,y,w,h,pixel_height),round(font*sy),color,"#00050506" if y>=996 else "#00121212",extra)
+    def fill(x,y,w,h,color,z=1):
+        return '<eLabel %s backgroundColor="%s" zPosition="%d" />' % (box(x,y,w,h),color,z)
+    suffix='fhd' if width>=1600 else 'hd'
+    panel=escape(str(Path(__file__).parent/'images'/'warder-gold'/('update-panel-'+suffix+'.png')), {'"':'&quot;'})
+    out=['<screen position="0,0" size="%d,%d" flags="wfNoBorder" backgroundColor="#00050506">' % (width,height),
+         '<ePixmap %s pixmap="%s" scale="1" zPosition="0" />' % (box(0,0,1920,1080),escape(str(Path(__file__).parent/'images'/'warder-background.png'), {'"':'&quot;'})),
+         '<ePixmap %s pixmap="%s" scale="1" alphatest="blend" zPosition="1" />'%(box(135,244,1650,716),panel),
+         label("title",850,170,900,42,26,"#00b89b56",'halign="center" valign="center"')]
+    for x,y,w,h,font,fmt,align in [(1110,20,270,35,25,"%A","right"),(980,55,400,35,24,"%d. %B %Y","right"),(1398,20,190,70,62,"%H:%M","center"),(1590,39,66,51,38,":%S","left")]:
+        out.append('<widget source="global.CurrentTime" render="Label" %s font="Regular;%d" foregroundColor="#00ffffff" transparent="1" zPosition="5" halign="%s" valign="center" noWrap="1"><convert type="ClockToText">Format:%s</convert></widget>' % (box(x,y,w,h),round(font*sy),align,fmt))
+    out += [fill(1392,25,2,84,"#00b89b56",5),fill(1664,25,2,84,"#00b89b56",5),
+            '<eLabel %s text="%s" font="Regular;%d" foregroundColor="#00b89b56" transparent="1" halign="center" valign="center" noWrap="1" zPosition="5" />' % (box(1680,70,210,36),escape(version),round(24*sy))]
+    out.append('<eLabel %s text="%s" font="Regular;%d" foregroundColor="#00b89b56" transparent="1" halign="center" valign="center" noWrap="1" zPosition="5" />' % (box(1680,25,210,36),escape((_("Verzia: %s") % "").strip()),round(25*sy)))
+    if kind=="message":
+        out += ['<widget name="icon" %s pixmaps="icons/input_question.png,icons/input_info.png,icons/input_warning.png,icons/input_error.png,icons/input_message.png" scale="1" alphatest="blend" conditional="icon" zPosition="5" />' % box(170,280,70,70),
+                label("text",260,280,1480,460,32,extra='scrollbarMode="showOnDemand"'),
+                label("list",260,770,1480,170,32,extra='itemHeight="%d" foregroundColorSelected="#00ffffff" backgroundColorSelected="#ff000000" scrollbarMode="showOnDemand"' % round(50*sy),pixel_height=3*round(50*sy)).replace('transparent="0"','transparent="1"')]
+    else:
+        out.append('<ePixmap %s pixmap="icons/input_info.png" scale="1" alphatest="blend" zPosition="5" />' % box(170,280,70,70))
+        out.append(label("status",260,280,1480,650,32,extra='scrollbarMode="showOnDemand"'))
+    for name,x,color in [("red",135,"#00f1767a"),("green",968,"#0072d697")]:
+        out += ['<widget name="line_%s" %s backgroundColor="%s" zPosition="5" />' % (name,box(x+308,996,200,2),color),label("key_"+name,x,1006,817,50,28,color,'halign="center" valign="center" noWrap="1"')]
+    out.append(fill(0,984,1920,96,"#00050506",1))
+    # Footer backgrounds match the surrounding page, including hidden controls.
+    return localize_skin("\n".join(out+["</screen>"]))

@@ -1,0 +1,739 @@
+"""Portable prototype of the signed standalone picon catalogue contract.
+
+No credentials, key storage, fetching or installation. The existing trusted
+publisher supplies signature verification; a caller must never use a key from
+the catalogue itself. Preview bytes are rejected by default.
+"""
+import hashlib
+import json
+import re
+import zlib
+from urllib.parse import parse_qs, urlsplit
+
+FORMAT = "warder-picons-standalone-v1"
+MIRROR_FORMAT = "warder-picons-standalone-v2"
+PARTS_FORMAT = "warder-picons-standalone-v3"
+MIRROR_STYLE = "mirror_glass"
+MIRROR_FAMILY = "channel-" + MIRROR_STYLE
+MIRROR_AUX_ROOTS = {"piconProv-mirror_glass": "piconProv", "piconSat-mirror_glass": "piconSat"}
+MIRROR_SKIN_ROOTS = {"piconCam-mirror_glass": "piconCam", "piconWeather-mirror_glass": "picWeaInf"}
+REPO = "Evolution-by-Warder/Picons-Warder-Evolution-Data"
+ROOT = "https://github.com/" + REPO + "/releases/download/"
+CDN_PREFIX = "/github-production-release-asset/1488233238/"
+HASH = r"[0-9a-f]{64}"
+RELEASE_TAG_PATTERN = r"picons-data-[a-f0-9]{12,64}"
+SELECTOR = r"[A-Z0-9][A-Z0-9_-]{0,47}"
+PNG = r"[0-9a-fA-F]+(?:_[0-9a-fA-F]+){9}\.png"
+STYLES = ("transparent", "white", "black")
+SIZES = ("50x30", "220x132", "400x240")
+POLICY = {"styles": list(STYLES), "resolutions": list(SIZES)}
+MAX_ARCHIVE = 128 * 1024**2
+MAX_MIRROR_CHANNEL_ARCHIVE = 256 * 1024**2
+MAX_AUX_UNPACKED = 128 * 1024**2
+MAX_CATALOGUE = 4 * 1024**2
+MAX_IMAGE = 512 * 1024
+
+
+def check(ok, error):
+    if not ok:
+        raise ValueError(error)
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def match(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def strict_object(items):
+    result = dict(items)
+    check(len(result) == len(items), "duplicate JSON field")
+    return result
+
+
+def untrusted_json(raw):
+    check(isinstance(raw,bytes) and 0 < len(raw) <= MAX_CATALOGUE, "catalogue too large")
+    return json.loads(raw, object_pairs_hook=strict_object)
+
+
+def release_url(tag, sha256):
+    check(match(RELEASE_TAG_PATTERN,tag) and match(HASH,sha256), "invalid release binding")
+    return ROOT + tag + "/" + sha256 + ".zip"
+
+
+def asset_url(doc, sha256):
+    """Only signed same-repository release tags can locate content hashes."""
+    check(match(HASH,sha256) and sha256 in doc["assets"], "unknown archive binding")
+    return release_url(doc.get("asset_release_tags", {}).get(sha256, doc["release_tag"]), sha256)
+
+
+def verified_archive_limit(doc, sha256):
+    if doc.get("format") in (MIRROR_FORMAT, PARTS_FORMAT) and any(
+            row["sha256"] == sha256 and row["family"] == MIRROR_FAMILY
+            for row in doc.get("channels", ())):
+        return MAX_MIRROR_CHANNEL_ARCHIVE
+    return MAX_ARCHIVE
+
+
+def valid_asset_redirect(destination):
+    try:
+        p = urlsplit(destination)
+        return (p.scheme=="https" and p.netloc=="release-assets.githubusercontent.com"
+                and p.fragment=="" and match(CDN_PREFIX+r"[a-f0-9-]{36}",p.path)
+                and len(parse_qs(p.query).get("sig", []))==1)
+    except (TypeError, ValueError):
+        return False
+
+
+def channel_key(p):
+    return p["selector_id"],p["family"],p["resolution"]
+
+
+def validate(doc, allow_preview=False, *, mirror=False, multipart=False):
+    mirror = mirror or multipart
+    fields={"format","state","baseline_sha256","release_tag","assets","channels","selectors",
+            "auxiliary","white_provider_order","recent_black"}
+    check(isinstance(doc,dict) and fields<=set(doc)<=fields|{"dab","skin_assets","asset_release_tags"},"unexpected catalogue fields")
+    check(doc["format"]==(PARTS_FORMAT if multipart else MIRROR_FORMAT if mirror else FORMAT) and doc["state"] in (("ready","preview") if allow_preview else ("ready",)),
+          "catalogue not approved for receiver use")
+    check(match(HASH,doc["baseline_sha256"]) and match(RELEASE_TAG_PATTERN,doc["release_tag"]),
+          "invalid release metadata")
+    assets=doc["assets"]
+    check(isinstance(assets,dict) and 0 < len(assets) <= 10000, "invalid asset collection")
+    check(all(match(HASH,k) and type(n) is int and 0<n<=(MAX_MIRROR_CHANNEL_ARCHIVE if mirror else MAX_ARCHIVE)
+              for k,n in assets.items()), "invalid asset")
+    locations=doc.get("asset_release_tags", {})
+    check(isinstance(locations,dict) and all(sha in assets and match(RELEASE_TAG_PATTERN,tag)
+          and tag != doc["release_tag"] for sha,tag in locations.items()), "invalid asset release overrides")
+    channels=doc["channels"]
+    check(isinstance(channels,list) and 0<len(channels)<=10000,"invalid channel collection")
+    seen=set()
+    used=set()
+    mirror_selectors=set()
+    variants={}
+    groups={}
+    for p in channels:
+        expected={"selector_id","family","resolution","sha256"}
+        if multipart:expected|={"part_index","part_count"}
+        check(isinstance(p,dict) and set(p) in (expected,expected|{"orbital_position"}),"invalid channel row")
+        sid,fam,size=logical=channel_key(p)
+        key=logical
+        if multipart:
+            i,n=p["part_index"],p["part_count"]
+            check(type(i) is int and type(n) is int and 1<=n<=32 and 0<=i<n,"invalid channel part index")
+            group=groups.setdefault(logical,{"count":n,"position":p.get("orbital_position"),"parts":{},"hashes":set()})
+            check(group["count"]==n and group["position"]==p.get("orbital_position") and i not in group["parts"] and p["sha256"] not in group["hashes"],"inconsistent/duplicate channel parts")
+            group["parts"][i]=p["sha256"];group["hashes"].add(p["sha256"])
+            key=(*logical,i)
+        mirror_row = fam == MIRROR_FAMILY
+        check(match(SELECTOR,sid) and ((mirror and mirror_row and size == "220x132")
+              or (fam in tuple("channel-"+s for s in STYLES) and size in SIZES)) and key not in seen and match(HASH,p["sha256"]) and p["sha256"] in assets
+              and assets[p["sha256"]] <= (MAX_MIRROR_CHANNEL_ARCHIVE if mirror_row else MAX_ARCHIVE),
+              "unknown/duplicate channel binding")
+        if "orbital_position" in p:
+            check(match(r"(?:(?:0|[1-9][0-9]{0,2})\.[0-9][ew]|dab|iptv-tv|dtt)",p["orbital_position"]),
+                  "invalid orbital position")
+        seen.add(key);used.add(p["sha256"])
+        if mirror_row:
+            mirror_selectors.add((sid, p.get("orbital_position")))
+        else:
+            variants.setdefault(sid,{}).setdefault(size,set()).add(fam.removeprefix("channel-"))
+    if multipart:
+        check(all(set(g["parts"])==set(range(g["count"])) for g in groups.values()),"incomplete channel parts")
+    if mirror:
+        expected = {(p["selector_id"], p.get("orbital_position")) for p in channels
+                    if p["family"] == "channel-transparent" and p["resolution"] == "220x132"}
+        check(bool(expected) and mirror_selectors == expected, "incomplete Mirror Glass channel coverage")
+    for sid,variants_by_size in variants.items():
+        check(all(styles==set(STYLES) for styles in variants_by_size.values()),"incomplete background matrix")
+        if match(r"[0-9]+[EW](?:_[AB])?",sid):
+            check(set(variants_by_size)==set(SIZES),"incomplete satellite matrix")
+    selectors=doc["selectors"]
+    check(isinstance(selectors,list) and len(selectors)<=512,"invalid selector extension")
+    sel_ids=set()
+    for row in selectors:
+        check(isinstance(row,dict) and {"id","kind","position","label"}<=set(row)
+              and match(SELECTOR,row["id"]) and row["id"] in variants and row["id"] not in sel_ids,
+              "invalid dynamic selector")
+        sel_ids.add(row["id"])
+    aux=doc["auxiliary"]
+    check(isinstance(aux,list) and len(aux)<=128,"invalid auxiliary collection")
+    aux_ids=set()
+    for r in aux:
+        check(isinstance(r,dict) and set(r)=={"asset_id","archive_sha256","bytes","png_count","resolution","root","unpacked_bytes"},
+              "invalid auxiliary row")
+        k=r["archive_sha256"]
+        check(match(r"[A-Za-z0-9_-]{1,63}",r["asset_id"]) and r["asset_id"] not in aux_ids
+              and match(HASH,k) and assets.get(k)==r["bytes"] and assets[k]<=MAX_ARCHIVE and r["resolution"]==[220,132]
+              and type(r["png_count"]) is int and 0<r["png_count"]<=10000
+              and type(r["unpacked_bytes"]) is int and 0<r["unpacked_bytes"]<=MAX_AUX_UNPACKED
+              and r["root"] in ("piconSat","piconProv"),
+              "invalid auxiliary binding")
+        root = MIRROR_AUX_ROOTS.get(r["asset_id"])
+        check(root is None or (mirror and root == r["root"]), "invalid Mirror Glass auxiliary root")
+        aux_ids.add(r["asset_id"]);used.add(k)
+    if mirror:
+        check(set(MIRROR_AUX_ROOTS) <= aux_ids and {"dab", "skin_assets"} <= set(doc),
+              "missing Mirror Glass auxiliary, DAB or skin entries")
+    if "dab" in doc:
+        dab=doc["dab"]
+        check(isinstance(dab,dict) and set(dab)==(set(STYLES) | ({MIRROR_STYLE} if mirror else set())),"missing DAB variant")
+        dab_names=None
+        for row in dab.values():
+            check(isinstance(row,dict) and set(row)=={"sha256","files"}
+                  and match(HASH,row["sha256"]) and row["sha256"] in assets
+                  and assets[row["sha256"]]<=32*1024**2,"invalid DAB archive identity")
+            files=row["files"]
+            check(isinstance(files,dict) and 0<len(files)<=10000 and all(
+                  match(r"[0-9A-F]+(?:_[0-9A-F]+){9}\.png",name) and match(HASH,sha)
+                  for name,sha in files.items()),"invalid exact DAB members")
+            check(dab_names is None or dab_names==set(files),"inconsistent DAB variants")
+            dab_names=set(files)
+            used.add(row["sha256"])
+    if "skin_assets" in doc:
+        roots={"piconCam-220":"piconCam","piconCam-b":"piconCam","piconCam-w":"piconCam",
+               "piconWeather-b":"picWeaInf","piconWeather-w":"picWeaInf","CHSPiconbig":"picon_BQT"}
+        if mirror:
+            roots.update(MIRROR_SKIN_ROOTS)
+        items=doc["skin_assets"]
+        check(isinstance(items,dict) and set(items)==set(roots),"incomplete skin picon assets")
+        for key,row in items.items():
+            check(isinstance(row,dict) and set(row)=={"filename","size","sha256","root","png_count","unpacked_bytes"}
+                  and row["root"]==roots[key] and match(r"[A-Za-z0-9._-]+\.zip",row["filename"])
+                  and match(HASH,row["sha256"]) and row["sha256"] in assets
+                  and row["size"]==assets[row["sha256"]] and row["size"]<=MAX_ARCHIVE
+                  and type(row["unpacked_bytes"]) is int and 0<row["unpacked_bytes"]<=MAX_AUX_UNPACKED
+                  and type(row["png_count"]) is int and 0<row["png_count"]<=10000,"invalid skin picon asset")
+            used.add(row["sha256"])
+    check(used==set(assets),"unreferenced or absent archive")
+    order=doc["white_provider_order"]
+    check(isinstance(order,list) and bool(order) and order[0]=="piconProv-w"
+          and len(set(order))==len(order) and all(k in aux_ids for k in order),"invalid provider extension bindings")
+    by_id={r["asset_id"]:r for r in aux}
+    check(all(by_id[k]["root"]=="piconProv" for k in order)
+          and sum(by_id[k]["unpacked_bytes"] for k in order)<=MAX_AUX_UNPACKED,
+          "invalid provider extraction size")
+    recent=doc["recent_black"]
+    check(isinstance(recent,list) and len(recent)<=6,"invalid recent list")
+    names=set()
+    eligible={r["sha256"] for r in channels if r["family"]=="channel-black" and r["resolution"]=="220x132"}
+    for r in recent:
+        check(isinstance(r,dict) and set(r)=={"name","method","png_bytes","png_sha256","zip_sha256","zip_bytes","start","length"},
+              "invalid recent row")
+        check(match(PNG,r["name"]) and r["name"] not in names and match(HASH,r["png_sha256"])
+              and match(HASH,r["zip_sha256"]) and r["zip_sha256"] in eligible and assets[r["zip_sha256"]]==r["zip_bytes"]
+              and all(type(r[k]) is int for k in ("method","png_bytes","start","length"))
+              and r["method"] in (0,8) and 0<r["png_bytes"]<=MAX_IMAGE and 0<r["length"]<=MAX_IMAGE+1024
+              and 0<=r["start"]<=r["zip_bytes"]-r["length"],"invalid recent image range")
+        names.add(r["name"])
+    return doc
+
+
+def read_signed(raw, signature, verify, allow_preview=False, *, mirror=False, multipart=False):
+    check(isinstance(raw,bytes) and 0 < len(raw) <= MAX_CATALOGUE,"catalogue exceeds size bound")
+    check(isinstance(signature,bytes) and len(signature)==64 and verify(raw,signature) is True,
+          "untrusted catalogue signature")
+    return validate(untrusted_json(raw),allow_preview,mirror=mirror,multipart=multipart)
+
+
+def projection(doc, release_ref, expected_repository=REPO):
+    """Feed the existing menu/selection planner; this is not a network fallback."""
+    return dict(schema=1,delivery="direct",generated_from={"repository": expected_repository,"ref":release_ref},
+                satellite_variant_policy=POLICY,
+                packages=[dict(p,filename=p["sha256"]+".zip",bytes=doc["assets"][p["sha256"]],
+                               url=asset_url(doc,p["sha256"])) for p in doc["channels"]],
+                selector_catalog={"schema":1,"selectors":doc["selectors"]})
+
+
+def recent_png(row, status, content_range, body):
+    # A guessed or cached 200 response is never accepted as a range.
+    end=row["start"]+row["length"]-1
+    check(status==206 and content_range==f"bytes {row['start']}-{end}/{row['zip_bytes']}"
+          and len(body)==row["length"], "wrong HTTP range response")
+    if row["method"]==8:
+        d=zlib.decompressobj(-15)
+        result=d.decompress(body,row["png_bytes"]+1)
+        check(d.eof and not d.unused_data and not d.unconsumed_tail,"invalid or unbounded deflate stream")
+    else:
+        result=body
+    check(len(result)==row["png_bytes"] and digest(result)==row["png_sha256"]
+          and result[:8]==b"\x89PNG\r\n\x1a\n","recent PNG integrity mismatch")
+    return result
+
+"""Prototype standalone transport: a single verified stream, never a legacy part.
+
+Only signed-catalogue rows may be passed by an integrated receiver. This
+module's preview mode is solely for offline validation.
+"""
+import hashlib
+import os
+import tempfile
+from pathlib import Path
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+BLOCK = 128 * 1024
+
+def open_archive(url):
+    class Redirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, message, headers, new_url):
+            check(req.full_url==url and valid_asset_redirect(new_url),"untrusted archive redirect")
+            return super().redirect_request(req,fp,code,message,headers,new_url)
+    req=Request(url,headers={"Accept":"application/zip","User-Agent":"WarderStandalonePicons/1"})
+    return build_opener(Redirect()).open(req,timeout=45)
+
+
+def stage(doc, sha256, target, opener=open_archive, *, allow_preview=False, progress=None):
+    """Stage atomically, retaining any previous local bytes on failure."""
+    check(doc.get("state")=="ready" or (allow_preview and doc.get("state")=="preview"),
+          "preview is not a live download source")
+    url=asset_url(doc,sha256)
+    n=doc["assets"].get(sha256)
+    check(type(n) is int and 0<n<=verified_archive_limit(doc,sha256),"invalid whole archive size")
+    target=Path(target)
+    check(target.parent.is_dir() and not target.parent.is_symlink() and not target.is_symlink(),
+          "archive stage destination must not be a symlink")
+    count=0
+    chk=hashlib.sha256()
+    tmp=None
+    try:
+        with opener(url) as src:
+            final=src.geturl()
+            check(final==url or valid_asset_redirect(final),"untrusted archive reply")
+            check(getattr(src,"status",200)==200,"partial or failed whole archive response")
+            with tempfile.NamedTemporaryFile(dir=target.parent,prefix=".warder-archive-",delete=False) as out:
+                tmp=out.name
+                while True:
+                    data=src.read(BLOCK)
+                    if not data:
+                        break
+                    count+=len(data)
+                    check(count<=n and len(data)<=BLOCK,"oversized archive response")
+                    chk.update(data); out.write(data)
+                    if progress is not None:
+                        progress(count, n)
+                check(count==n and chk.hexdigest()==sha256,"whole archive failed size or SHA-256 verification")
+                out.flush()
+                os.fsync(out.fileno())
+        os.replace(tmp,target);tmp=None
+    finally:
+        if tmp is not None:
+            os.unlink(tmp)
+    return target
+
+"""Shared staged receiver entry point. No production trust anchor is installed.
+
+Both receivers must use this reader before accepting any new data. The
+publisher's approved key is passed by the caller, never read from the feed.
+"""
+import hashlib
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+URL = "https://raw.githubusercontent.com/" + REPO + "/main/catalogue/v1.json"
+SIGNATURE_URL = URL + ".sig"
+MIRROR_URL = URL.removesuffix("v1.json") + "v2.json"
+PARTS_URL = URL.removesuffix("v1.json") + "v3.json"
+
+
+def _request(url, byte_range=None):
+    class Redirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, message, headers, new_url):
+            check(byte_range is not None and req.full_url == url
+                  and valid_asset_redirect(new_url), "untrusted catalogue redirect")
+            return super().redirect_request(req, fp, code, message, headers, new_url)
+
+    headers = {"Accept-Encoding": "identity", "User-Agent": "WarderStandalonePicons/1"}
+    if byte_range is not None:
+        headers["Range"] = byte_range
+    request = Request(url, headers=headers)
+    return build_opener(Redirect()).open(request, timeout=30)
+
+
+class CatalogueClient:
+    """Can only expose downloads bound to a verified ready catalogue."""
+
+    def __init__(self, public_key, expected_key_sha256, verify_ed25519, request=_request, *, mirror=False, multipart=False):
+        check(isinstance(public_key, bytes) and len(public_key) == 32
+              and hashlib.sha256(public_key).hexdigest() == expected_key_sha256,
+              "picon catalogue key does not match the pinned key")
+        self._public_key = public_key
+        self._verify_ed25519 = verify_ed25519
+        self._request = request
+        self._verified = None
+        self._mirror = bool(mirror)
+        self._multipart = bool(multipart)
+
+    def _read_exact_source(self, url, limit):
+        with self._request(url) as reply:
+            check(reply.status == 200 and reply.geturl() == url,
+                  "unexpected catalogue response")
+            data = reply.read(limit + 1)
+            check(len(data) <= limit, "oversized catalogue response")
+            return data
+
+    def refresh(self):
+        # main can advance between the two requests. Refetch the pair once
+        # on signature mismatch, and never replace the prior verified snapshot
+        # until both signature and schema checks succeed.
+        url = PARTS_URL if self._multipart else MIRROR_URL if self._mirror else URL
+        for _ in range(2):
+            signature = self._read_exact_source(url + ".sig", 64)
+            raw = self._read_exact_source(url, MAX_CATALOGUE)
+            if len(signature) != 64:
+                continue
+            try:
+                verified = self._verify_ed25519(self._public_key, raw, signature) is None
+            except ValueError:
+                verified = False
+            if verified:
+                candidate = validate(untrusted_json(raw), mirror=self._mirror, multipart=self._multipart)
+                self._verified = candidate
+                self._verified_envelope = (raw, signature)
+                return candidate["release_tag"]
+        raise ValueError("untrusted catalogue signature")
+
+    def _catalogue(self):
+        check(self._verified is not None, "no verified standalone catalogue")
+        return self._verified
+
+    def stage_archive(self, sha256, target, progress=None):
+        return stage(self._catalogue(), sha256, target, progress=progress)
+
+    def recent_image(self, name):
+        doc = self._catalogue()
+        row = next((r for r in doc["recent_black"] if r["name"] == name), None)
+        check(row is not None, "unknown recent image")
+        url = asset_url(doc, row["zip_sha256"])
+        byte_range = "bytes={}-{}".format(row["start"], row["start"] + row["length"] - 1)
+        with self._request(url, byte_range) as reply:
+            check(reply.geturl() == url or valid_asset_redirect(reply.geturl()),
+                  "untrusted picon range response")
+            # Refuse a full archive or wrong range before reading any body.
+            expected = "{}/{}".format(byte_range.replace("=", " "), row["zip_bytes"])
+            check(reply.status == 206 and reply.headers.get("Content-Range") == expected,
+                  "wrong HTTP range response")
+            return recent_png(row, reply.status, expected, reply.read(row["length"] + 1))
+
+"""Integration with the existing Warder runtime planners and pinned data key."""
+# Public Ed25519 data authority. No signing material is bundled.
+TRUSTED_DATA_KEY = b'm\x12+-\xc7,%\xe2f\x80J\xfc\xa5\x02t\xd4<\xa6\xf1]}\xfeQ\xc9_|\xfe\n\xeb\t\x0b\xc7'
+TRUSTED_DATA_KEY_SHA256 = "6074b05dee289e949d9716f3562938d818e693d53959fddeba20dd33034a0b63"
+
+
+class StandaloneProjection(dict):
+    def __init__(self, client, data):
+        super().__init__(projection(data, data["release_tag"],
+                                   "Evolution-by-Warder/PiconHub-Warder-Evolution"))
+        self.client = client
+        self._data = data
+        self._bindings = {
+            (row["selector_id"], row["family"], row["resolution"], row["sha256"], row.get("part_index"), row.get("part_count"))
+            for row in data["channels"]
+        }
+
+    def bound(self, package):
+        sha = package.get("sha256")
+        identity = (package.get("selector_id"), package.get("family"), package.get("resolution"), sha, package.get("part_index"), package.get("part_count"))
+        return (identity in self._bindings and self._data["assets"][sha] == package.get("bytes")
+                and package.get("url") == asset_url(self._data, sha))
+
+    def multipart_bound(self, package):
+        return self._data["format"]==PARTS_FORMAT and self.bound(package)
+
+    def download(self, job, target, progress=None):
+        parts = job.get("parts", ())
+        check(len(parts) == 1 and self.bound(dict(job, url=parts[0].get("url"))),
+              "archive job is not bound to the approved catalogue")
+        return self.client.stage_archive(job["sha256"], target, progress=progress)
+
+    def dab_manifest(self):
+        packages = {}
+        for style,row in self._data["dab"].items():
+            digest = row["sha256"]
+            packages[style] = dict(sha256=digest, files=dict(row["files"]), resolution="220x132",
+                                   bytes=self._data["assets"][digest],
+                                   url=asset_url(self._data,digest),
+                                   standalone_dab_projection=self)
+        return {"schema":1,"status":"verified","packages":packages}
+
+    def download_dab(self, job, target, progress=None):
+        keys = ("sha256","files","bytes","resolution")
+        known = self.dab_manifest()["packages"].values()
+        parts = job.get("parts",())
+        check(job.get("selector_id")=="DAB" and len(parts)==1 and any(
+              all(job.get(k)==row[k] for k in keys)
+              and parts[0]=={k:row[k] for k in ("url","bytes","sha256")}
+              for row in known), "DAB job is not bound to the approved catalogue")
+        return self.client.stage_archive(job["sha256"],target,progress=progress)
+
+    def skin_asset(self, asset_id):
+        row = self._data["skin_assets"][asset_id]
+        return dict(row, url=asset_url(self._data,row["sha256"]),
+                    standalone_skin_id=asset_id, standalone_skin_projection=self)
+
+    def download_skin_asset(self, asset, target, progress=None):
+        expected = self.skin_asset(asset["standalone_skin_id"])
+        check(asset==expected, "skin asset is not bound to the approved catalogue")
+        return self.client.stage_archive(asset["sha256"],target,progress=progress)
+
+    def auxiliary_jobs(self, root, suffix):
+        key = root + "-" + suffix
+        keys = self._data["white_provider_order"] if key == "piconProv-w" else (key,)
+        by_id = {r["asset_id"]:r for r in self._data["auxiliary"]}
+        check(all(k in by_id and by_id[k]["root"] == root for k in keys),
+              "incomplete standalone auxiliary selection")
+        return [dict(size=by_id[k]["bytes"], sha256=by_id[k]["archive_sha256"],
+                     root=root, png_count=by_id[k]["png_count"], unpacked_bytes=by_id[k]["unpacked_bytes"],
+                     resolution=by_id[k]["resolution"], standalone_projection=self)
+                for k in keys]
+
+    def download_auxiliary(self, asset, target, progress=None):
+        expected = (asset["sha256"], asset["size"], asset["root"], asset["png_count"], asset["resolution"], asset["unpacked_bytes"])
+        check(any((r["archive_sha256"], r["bytes"], r["root"], r["png_count"], r["resolution"], r["unpacked_bytes"])
+                  == expected for r in self._data["auxiliary"]), "unsigned auxiliary archive")
+        return self.client.stage_archive(asset["sha256"], target, progress=progress)
+
+    def exact_single_image(self, name, selectors):
+        """Read only one exact signed PNG range for the selected black 220x132 job."""
+        allowed = {r["sha256"] for r in self._data["channels"]
+                   if r["selector_id"] in selectors and r["family"] == "channel-black"
+                   and r["resolution"] == "220x132"}
+        if not any(r["name"] == name and r["zip_sha256"] in allowed
+                   for r in self._data["recent_black"]):
+            return None
+        return self.client.recent_image(name)
+
+    def black_images(self):
+        rows = self._data["recent_black"]
+        check(len(rows) == 6, "incomplete standalone recent strip")
+        return [(row["name"], self.client.recent_image(row["name"])) for row in rows]
+
+
+def verified_mirror_projection(verifier):
+    """Load only the pinned, signed, versioned Mirror Glass distribution."""
+    client = CatalogueClient(TRUSTED_DATA_KEY, TRUSTED_DATA_KEY_SHA256, verifier, mirror=True, multipart=True)
+    client.refresh()
+    return StandaloneProjection(client, client._catalogue())
+
+
+def verified_projection(verifier):
+    if TRUSTED_DATA_KEY is None:
+        return None
+    client = CatalogueClient(TRUSTED_DATA_KEY, TRUSTED_DATA_KEY_SHA256, verifier, multipart=True)
+    # A configured release has exactly one source. Network failure is visible
+    # to the caller; the recent panel may keep its verified local cache.
+    client.refresh()
+    data = client._catalogue()
+    check({"dab","skin_assets"} <= set(data), "standalone catalogue does not carry existing DAB and skin data")
+    return StandaloneProjection(client, data)
+
+"""One ZIP's exact PNG range index, bound to the signed catalogue's ZIP identity."""
+import json
+
+SINGLE_INDEX_FORMAT = "warder-picons-single-index-v1"
+SINGLE_INDEX_MAX = 4 * 1024**2
+SINGLE_INDEX_ROWS = 12000
+SINGLE_INDEX_PREFIX = b"WARDER-PICON-SINGLE-INDEX-V1\0"
+
+
+def single_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def validate_single_index(doc, sha, size):
+    check(isinstance(doc, dict) and set(doc) == {"format", "sha256", "size", "members"}
+          and doc["format"] == SINGLE_INDEX_FORMAT and match(HASH, sha)
+          and doc["sha256"] == sha and type(doc["size"]) is int and doc["size"] == size,
+          "wrong signed picon archive binding")
+    entries = doc["members"]
+    check(isinstance(entries, dict) and 0 < len(entries) <= SINGLE_INDEX_ROWS, "invalid picon index size")
+    for name, row in entries.items():
+        check(match(PNG, name) and name == name.upper().removesuffix(".PNG") + ".png"
+              and isinstance(row, list) and len(row) == 5
+              and all(type(v) is int for v in row[:4]), "invalid picon index row")
+        start, length, method, png_bytes, sha256 = row
+        check(method in (0, 8) and 0 < png_bytes <= MAX_IMAGE and 0 < length <= MAX_IMAGE + 1024
+              and 0 <= start <= size - length and (method != 0 or png_bytes == length)
+              and match(HASH, sha256), "invalid picon index range")
+    return entries
+
+
+def read_single_index(raw, archive_sha, size, public_key, verify):
+    # The envelope is one object so a release cannot mix a body and a signature.
+    check(isinstance(raw, bytes) and 0 < len(raw) <= SINGLE_INDEX_MAX, "picon index exceeds byte limit")
+    envelope = json.loads(raw, object_pairs_hook=strict_object)
+    check(isinstance(envelope, dict) and set(envelope) == {"index", "signature"}
+          and isinstance(envelope["signature"], str)
+          and match(r"[0-9a-f]{128}", envelope["signature"]), "invalid picon index envelope")
+    index = envelope["index"]
+    check(verify(public_key, SINGLE_INDEX_PREFIX + single_json(index), bytes.fromhex(envelope["signature"])) is None,
+          "untrusted picon index signature")
+    return validate_single_index(index, archive_sha, size)
+
+
+def single_range_row(name, data, archive_sha, archive_size):
+    start, length, method, png_bytes, png_sha256 = data
+    return dict(name=name, start=start, length=length, method=method, png_bytes=png_bytes,
+                png_sha256=png_sha256, zip_sha256=archive_sha, zip_bytes=archive_size)
+
+"""Small signed locator + range-index bundle. No original ZIP is duplicated."""
+import hashlib
+import json
+import zlib
+
+SINGLES_BUNDLE_FORMAT = "warder-picons-singles-bundle-v1"
+SINGLES_MANIFEST_MAX = 512 * 1024
+SINGLES_BUNDLE_MAX = 128 * 1024 * 1024
+SINGLES_BUNDLE_DOMAIN = b"WARDER-PICON-SINGLE-BUNDLE-V1\0"
+
+
+def read_single_bundle_manifest(raw, public_key, verify, *, mirror=False):
+    check(isinstance(raw,bytes) and 0 < len(raw) <= SINGLES_MANIFEST_MAX, "picon locator exceeds byte limit")
+    envelope=json.loads(raw,object_pairs_hook=strict_object)
+    check(isinstance(envelope,dict) and set(envelope)=={"index","signature"}
+          and match(r"[0-9a-f]{128}",envelope["signature"]),"invalid picon locator envelope")
+    d=envelope["index"]
+    check(verify(public_key,SINGLES_BUNDLE_DOMAIN+single_json(d),bytes.fromhex(envelope["signature"])) is None,
+          "untrusted picon locator signature")
+    check(isinstance(d,dict) and set(d)=={"format","tag","sha256","size","archives"}
+          and d["format"]==SINGLES_BUNDLE_FORMAT and match(RELEASE_TAG_PATTERN,d["tag"])
+          and match(HASH,d["sha256"]) and type(d["size"]) is int and 0<d["size"]<=SINGLES_BUNDLE_MAX
+          and isinstance(d["archives"],dict) and 0<len(d["archives"])<=2000,"invalid picon locator")
+    last=0
+    intervals=[]
+    for sha,row in d["archives"].items():
+        check(match(HASH,sha) and isinstance(row,list) and len(row)==5
+              and all(type(v) is int for v in row[:4]) and match(HASH,row[4]),"invalid picon locator row")
+        start,length,expanded,zip_size,_=row
+        check(0<=start<=d["size"]-length and 0<length<=SINGLE_INDEX_MAX+1024
+              and 0<expanded<=SINGLE_INDEX_MAX and 0<zip_size<=(MAX_MIRROR_CHANNEL_ARCHIVE if mirror else MAX_ARCHIVE),"invalid picon locator bounds")
+        intervals.append((start,length))
+    for start,length in sorted(intervals):
+        check(start==last,"ambiguous or discontinuous picon locator ranges")
+        last=start+length
+    check(last==d["size"],"unexpected picon locator bundle extent")
+    return d
+
+
+def unpack_single_bundle_index(blob, locator, sha, zip_size):
+    _,length,expanded,archive_size,want=locator
+    check(len(blob)==length and zip_size==archive_size,"wrong picon locator archive or compressed size")
+    dec=zlib.decompressobj()
+    raw=dec.decompress(blob,expanded+1)
+    check(dec.eof and not dec.unused_data and not dec.unconsumed_tail
+          and len(raw)==expanded and hashlib.sha256(raw).hexdigest()==want,"wrong picon bundle index")
+    return validate_single_index(json.loads(raw,object_pairs_hook=strict_object),sha,zip_size)
+
+"""Optional PiconHub single-PNG reader; standard FullHDGlass bundle stays unchanged."""
+from urllib.error import HTTPError
+
+SINGLES_URL = URL.removesuffix("v1.json") + "singles-v1.json"
+MIRROR_SINGLES_URL = URL.removesuffix("v1.json") + "singles-v2.json"
+PARTS_SINGLES_URL = URL.removesuffix("v1.json") + "singles-v3-legacy.json"
+PARTS_MIRROR_SINGLES_URL = URL.removesuffix("v1.json") + "singles-v3-mirror.json"
+
+class IndexedCatalogueClient(CatalogueClient):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._single_indexes = {}
+        self._locator = None
+        self._locator_read = False
+
+    def refresh(self):
+        tag = super().refresh()
+        self._single_indexes.clear()
+        self._locator = None
+        self._locator_read = False
+        return tag
+
+    def indexed_receipt(self, archive_sha, name):
+        doc = self._catalogue()
+        check(any(r["sha256"] == archive_sha for r in doc["channels"]),
+              "picon index archive is not a verified channel package")
+        size = doc["assets"][archive_sha]
+        if archive_sha in self._single_indexes:
+            entries = self._single_indexes[archive_sha]
+        else:
+            if not self._locator_read:
+                try:
+                    url = (PARTS_MIRROR_SINGLES_URL if self._mirror else PARTS_SINGLES_URL) if self._multipart else (MIRROR_SINGLES_URL if self._mirror else SINGLES_URL)
+                    raw = self._read_exact_source(url, SINGLES_MANIFEST_MAX)
+                except HTTPError as exc:
+                    if exc.code != 404 or exc.geturl() != url:
+                        raise
+                    exc.close()
+                else:
+                    self._locator = read_single_bundle_manifest(raw, self._public_key, self._verify_ed25519, mirror=self._mirror)
+                self._locator_read = True
+            if self._locator is None:
+                return None
+            loc = self._locator["archives"].get(archive_sha)
+            if loc is None:
+                return None
+            bundle_url = ROOT + self._locator["tag"] + "/" + self._locator["sha256"] + ".picon-index"
+            blob, _, _ = self._get_range(bundle_url, loc[0], loc[1], self._locator["size"])
+            entries = unpack_single_bundle_index(blob, loc, archive_sha, size)
+            # Bound memory even after many successive channel requests from one client.
+            if len(self._single_indexes) >= 4:
+                self._single_indexes.pop(next(iter(self._single_indexes)))
+            self._single_indexes[archive_sha] = entries
+        row = entries.get(name)
+        return single_range_row(name, row, archive_sha, size) if row is not None else None
+
+    def indexed_image(self, row):
+        return self._range_image(self._catalogue(), row)
+
+    def _range_image(self, doc, row):
+        data, status, content_range = self._get_range(asset_url(doc,row["zip_sha256"]),
+            row["start"], row["length"], row["zip_bytes"])
+        return recent_png(row,status,content_range,data)
+
+    def _get_range(self, url, start, length, total):
+        byte_range = "bytes={}-{}".format(start,start+length-1)
+        with self._request(url, byte_range) as reply:
+            check(reply.geturl() == url or valid_asset_redirect(reply.geturl()),
+                  "untrusted picon range response")
+            expected = "{}/{}".format(byte_range.replace("=", " "), total)
+            check(reply.status == 206 and reply.headers.get("Content-Range") == expected,
+                  "wrong HTTP range response")
+            blob=reply.read(length+1)
+            check(len(blob)==length, "picon range size differs")
+            return blob, reply.status, expected
+
+
+class IndexedStandaloneProjection(StandaloneProjection):
+    def exact_single_image(self, name, selectors, family="channel-black", resolution="220x132"):
+        """Match exact service, selected family/size and verified archive, never by channel name."""
+        allowed = {r["sha256"] for r in self._data["channels"]
+                   if r["selector_id"] in selectors and r["family"] == family
+                   and r["resolution"] == resolution}
+        receipts = []
+        for sha in sorted(allowed):
+            receipt = self.client.indexed_receipt(sha, name)
+            if receipt is not None:
+                receipts.append(receipt)
+        if not receipts:
+            return None
+        check(len({r["png_sha256"] for r in receipts}) == 1, "conflicting exact picons in selected packages")
+        return self.client.indexed_image(receipts[0])
+
+
+# Keep the installed sync/engine interface unchanged for this optional build.
+StandaloneProjection = IndexedStandaloneProjection
+
+
+def verified_mirror_projection(verifier):
+    client = IndexedCatalogueClient(TRUSTED_DATA_KEY, TRUSTED_DATA_KEY_SHA256, verifier, mirror=True, multipart=True)
+    client.refresh()
+    return StandaloneProjection(client, client._catalogue())
+
+
+def verified_projection(verifier):
+    client = IndexedCatalogueClient(TRUSTED_DATA_KEY, TRUSTED_DATA_KEY_SHA256, verifier, multipart=True)
+    client.refresh()
+    data = client._catalogue()
+    check({"dab", "skin_assets"} <= set(data), "standalone catalogue does not carry existing DAB and skin data")
+    return StandaloneProjection(client, data)

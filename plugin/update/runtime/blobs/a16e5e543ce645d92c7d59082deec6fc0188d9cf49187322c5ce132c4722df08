@@ -1,0 +1,295 @@
+"""Six recent BLACK picons from the live Warder data catalogue."""
+import hashlib
+import json
+import os
+import pathlib
+import re
+import ssl
+import struct
+import tempfile
+import time
+import zlib
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
+
+REPOSITORY = "Evolution-by-Warder/PiconHub-Warder-Evolution"
+RELEASE = 'warder-offline://retired/'
+RAW = 'warder-offline://retired/'
+MANIFEST = 'https://raw.githubusercontent.com/Evolution-by-Warder/Picons-Warder-Evolution-Data/main/catalogue/v1.json'
+CACHE = pathlib.Path("/var/cache/piconhub-warder-evolution/recent-black")
+COUNT, MAX_PNG, MAX_PACKED, MAX_MANIFEST = 6, 512 * 1024, 544 * 1024, 4 * 1024 * 1024
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+NAME = re.compile(r"[0-9A-F]+(?:_[0-9A-F]+){9}\.png\Z")
+RELEASE_PART = re.compile(re.escape(RELEASE) + r"[0-9a-f]{40}/[0-9a-f]{64}\.zip(?:\.part[0-9]{2})?\Z")
+RAW_PART = re.compile(re.escape(RAW) + r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.zip\.part[0-9]{2}\Z")
+CDN = re.compile('warder-offline://retired/')
+
+
+class AssetRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, url):
+        if not RELEASE_PART.fullmatch(req.full_url) or not CDN.fullmatch(url):
+            raise ValueError("Untrusted recent picon redirect")
+        return super().redirect_request(req, fp, code, msg, headers, url)
+
+
+def network_open(*args, **kwargs):
+    raise ValueError('Retired recent picon route')
+
+
+def read_json(*args, **kwargs):
+    raise ValueError('Retired recent picon route')
+
+
+def blob_sha(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+
+def verify_png(data, sha):
+    if len(data) < 33 or len(data) > MAX_PNG or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("Invalid recent picon")
+    width, height = struct.unpack(">II", data[16:24])
+    if not 0 < width <= 1600 or not 0 < height <= 960:
+        raise ValueError("Invalid recent picon dimensions")
+    if not SHA.fullmatch(sha) or blob_sha(data) != sha:
+        raise ValueError("Recent picon does not match its Git blob")
+    return data
+
+
+def fetch_png(item, opener):
+    packed = bytearray()
+    for span in item["spans"]:
+        url, start, length, total = (span[k] for k in ("url", "start", "length", "total"))
+        if (not (RELEASE_PART.fullmatch(url) or RAW_PART.fullmatch(url))
+                or any(type(n) is not int for n in (start, length, total))
+                or not 0 <= start < start + length <= total <= 20*1024*1024
+                or len(packed) + length > MAX_PACKED):
+            raise ValueError("Invalid recent picon byte range")
+        end = start + length - 1
+        with opener(url, (start, end)) as response:
+            if (response.status != 206 or response.headers.get("Content-Range") !=
+                    "bytes %d-%d/%d" % (start, end, total)
+                    or response.headers.get("Content-Encoding", "identity") != "identity"):
+                raise ValueError("Unexpected recent picon range response")
+            data = response.read(length + 1)
+        if len(data) != length:
+            raise ValueError("Incomplete recent picon byte range")
+        packed.extend(data)
+    if item["method"] == 8:
+        decoder = zlib.decompressobj(-15)
+        data = decoder.decompress(packed, item["bytes"] + 1)
+        if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise ValueError("Invalid recent picon ZIP member")
+    else:
+        data = bytes(packed)
+    if (len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]
+            or data[:24] != struct.pack(">8sI4sII", b"\x89PNG\r\n\x1a\n", 13, b"IHDR", 220, 132)):
+        raise ValueError("Recent BLACK picon does not match the live catalogue")
+    return data
+
+
+def discover(*args, **kwargs):
+    raise ValueError('Retired recent picon route')
+
+
+def bundled(root):
+    manifest = json.loads((root / "images/recent/sources.json").read_text())
+    paths = []
+    for entry in manifest["items"][:COUNT]:
+        sha = entry["sha"]
+        if not SHA.fullmatch(sha):
+            continue
+        path = root / "images/recent" / (sha + ".png")
+        verify_png(path.read_bytes(), sha)
+        paths.append(path)
+    return paths
+
+
+def cached(folder):
+    try:
+        document = json.loads((folder / "manifest.json").read_text())
+        if document.get("style") != "black":
+            return [], 0
+        paths = []
+        for sha in document["items"][:COUNT]:
+            if not isinstance(sha, str) or not SHA.fullmatch(sha):
+                return [], 0
+            path = folder / (sha + ".png")
+            with path.open("rb") as stream:
+                verify_png(stream.read(MAX_PNG + 1), sha)
+            paths.append(path)
+        return paths, float(document["checked_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return [], 0
+
+
+def atomic_write(path, data):
+    handle, temporary = tempfile.mkstemp(prefix=".recent-", dir=str(path.parent))
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def load_recent(root, folder=CACHE, opener=network_open, now=None):
+    """Run in the existing worker. A partial response never replaces the last good strip."""
+    folder = pathlib.Path(folder)
+    now = time.time() if now is None else now
+    old, _ = cached(folder)
+    try:
+        known = {}
+        for path in old:
+            data = verify_png(path.read_bytes(), path.stem)
+            known[hashlib.sha256(data).hexdigest()] = data
+        standalone = None
+        if opener is network_open:
+            from . import warder_skin_sync
+            standalone = warder_skin_sync.standalone_document(warder_skin_sync.RUNTIME_MANIFEST_URL)
+        if standalone is None:
+            images = discover(opener, known)
+        else:
+            images = [(blob_sha(data), data) for _, data in standalone.black_images()]
+        if len(images) < COUNT:
+            seen = {sha for sha, data in images}
+            for path in bundled(root):
+                if path.stem not in seen:
+                    data = verify_png(path.read_bytes(), path.stem)
+                    images.append((path.stem, data));seen.add(path.stem)
+                if len(images) == COUNT:
+                    break
+        folder.mkdir(parents=True, exist_ok=True)
+        identities = [sha for sha, data in images]
+        if identities == [path.stem for path in old]:
+            return old
+        for sha, data in images:
+            if sha not in {path.stem for path in old}:
+                atomic_write(folder / (sha + ".png"), data)
+        atomic_write(folder / "manifest.json", json.dumps({"style": "black", "checked_at": now, "items": identities}).encode())
+        for path in folder.glob("*.png"):
+            if SHA.fullmatch(path.stem) and path.stem not in identities:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        return [folder / (sha + ".png") for sha in identities]
+    except Exception:
+        return old or bundled(root)
+
+# Mixed gallery: two exact newest service identities, in all four existing
+# data styles. The signed V3 list is the ordering authority; the signed
+# index and archive range supply every variant without local logo creation.
+MIXED_STYLES=("transparent","white","black","mirror_glass")
+MIXED_COUNT=8
+MIXED_CACHE=CACHE.parent/"recent-mixed"
+_MIXED_SIZE=struct.pack(">8sI4sII",b"\x89PNG\r\n\x1a\n",13,b"IHDR",220,132)
+
+def _mixed_png(data,sha):
+    if (not isinstance(sha,str) or not SHA256.fullmatch(sha) or not 33<=len(data)<=MAX_PNG
+            or data[:24]!=_MIXED_SIZE or hashlib.sha256(data).hexdigest()!=sha):
+        raise ValueError("Invalid mixed recent picon")
+    return data
+
+def _mixed_paths(folder,document):
+    items=document["items"]
+    if document.get("schema")!=1 or not isinstance(items,list) or len(items)!=MIXED_COUNT:
+        raise ValueError("Incomplete mixed gallery")
+    names=tuple(x["name"] for x in items[:2])
+    if len(set(names))!=2 or any(not NAME.fullmatch(name.upper()[:-4]+".png") for name in names):
+        raise ValueError("Invalid recent references")
+    paths=[]
+    for i,style in enumerate(MIXED_STYLES):
+        for j in range(2):
+            row=items[i*2+j]
+            if row["style"]!=style or row["name"]!=names[j]:raise ValueError("Invalid mixed gallery order")
+            sha=row["sha256"]
+            if not isinstance(sha,str) or not SHA256.fullmatch(sha):raise ValueError("Invalid image digest")
+            path=folder/(sha+".png")
+            with path.open("rb") as f:_mixed_png(f.read(MAX_PNG+1),sha)
+            paths.append(path)
+    return paths
+
+def mixed_bundled(root):
+    folder=pathlib.Path(root)/"images/recent-mixed"
+    return _mixed_paths(folder,json.loads((folder/"sources.json").read_text()))
+
+def _mixed_cached(folder):
+    try:
+        with (folder/"manifest.json").open("rb") as f:raw=f.read(16385)
+        if len(raw)>16384:raise ValueError("Oversized gallery manifest")
+        doc=json.loads(raw)
+        paths=_mixed_paths(folder,doc)
+        return paths,doc.get("catalogue_sha256","")
+    except (OSError,ValueError,TypeError,KeyError):return [],""
+
+def _mixed_catalogue_sha(projection):
+    envelope=getattr(projection.client,"_verified_envelope",None)
+    if not envelope:raise ValueError("Missing verified catalogue envelope")
+    return hashlib.sha256(envelope[0]).hexdigest()
+
+def _mixed_collect(legacy,mirror):
+    if _mixed_catalogue_sha(legacy)!=_mixed_catalogue_sha(mirror):
+        raise ValueError("Catalogue changed while loading mixed picons")
+    doc=legacy._data
+    rows=doc["recent_black"][:2]
+    if len(rows)!=2 or rows[0]["name"]==rows[1]["name"]:raise ValueError("Missing two recent stations")
+    outputs=[]
+    for style in MIXED_STYLES:
+        projection=mirror if style=="mirror_glass" else legacy
+        for row in rows:
+            selectors=sorted({p["selector_id"] for p in doc["channels"]
+                if p["sha256"]==row["zip_sha256"] and p["family"]=="channel-black" and p["resolution"]=="220x132"})
+            if not selectors:raise ValueError("Unsigned recent selector")
+            if style=="black":
+                data=legacy.client.recent_image(row["name"])
+            else:
+                data=projection.exact_single_image(row["name"],selectors,"channel-"+style,"220x132")
+            if data is None:raise ValueError("Missing exact signed picon variant")
+            h=hashlib.sha256(data).hexdigest()
+            _mixed_png(data,h)
+            outputs.append((dict(style=style,name=row["name"],sha256=h,selectors=selectors),data))
+    return outputs
+
+def current_mixed_recent(root,folder=MIXED_CACHE):
+    """Use the last verified complete gallery rather than flash an older seed."""
+    cached,_=_mixed_cached(pathlib.Path(folder))
+    return cached or mixed_bundled(root)
+
+def load_mixed_recent(root,folder=MIXED_CACHE):
+    """Immediate complete bundled/cached gallery; replace only all eight at once."""
+    folder=pathlib.Path(folder)
+    old,previous=_mixed_cached(folder)
+    try:
+        from . import warder_skin_sync
+        url=warder_skin_sync.RUNTIME_MANIFEST_URL
+        legacy=warder_skin_sync.standalone_document(url)
+        if legacy is None:raise ValueError("Signed catalogue unavailable")
+        rev=_mixed_catalogue_sha(legacy)
+        if old and previous==rev:return old
+        # The shipped gallery is already the complete signed catalogue's
+        # exact eight PNGs; avoid all network image requests if unchanged.
+        bundled_folder=pathlib.Path(root)/"images/recent-mixed"
+        seed=json.loads((bundled_folder/"sources.json").read_text())
+        if seed.get("catalogue_sha256")==rev:
+            paths=mixed_bundled(root)
+            if not old:return paths
+        mirror=warder_skin_sync.standalone_document(url,mirror=True)
+        if mirror is None:raise ValueError("Mirror catalogue unavailable")
+        outputs=_mixed_collect(legacy,mirror)
+        folder.mkdir(parents=True,exist_ok=True)
+        for row,data in outputs:
+            path=folder/(row["sha256"]+".png")
+            atomic_write(path,data)
+        document=dict(schema=1,catalogue_sha256=rev,items=[row for row,_ in outputs])
+        # Do not publish a mix of old and new styles; the manifest is the
+        # sole activation point for a complete gallery.
+        paths=_mixed_paths(folder,document)
+        atomic_write(folder/"manifest.json",json.dumps(document,separators=(",",":")).encode())
+        for path in folder.glob("*.png"):
+            if SHA256.fullmatch(path.stem) and path not in paths:
+                try:path.unlink()
+                except OSError:pass
+        return paths
+    except Exception:
+        return old or mixed_bundled(root)

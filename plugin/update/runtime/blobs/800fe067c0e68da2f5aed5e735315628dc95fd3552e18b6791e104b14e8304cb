@@ -1,0 +1,114 @@
+"""Warder yellow-button update controller. Worker I/O, native UI-thread callbacks."""
+from .warder_i18n import _
+from .warder_update_ui import connect_timer, installed_version, StartupUpdateCheck
+from . import warder_hot_store as store
+from . import warder_hot_runtime as runtime
+import queue
+import threading
+from enigma import eTimer
+
+class HotUpdateCheck:
+    def __init__(self,screen,store_factory=store.RuntimeStore,feed_factory=store.Feed,
+                 timer_factory=eTimer,thread_factory=threading.Thread):
+        self.screen=screen;self.store_factory=store_factory;self.feed_factory=feed_factory
+        self.thread_factory=thread_factory
+        self.results=queue.Queue();self.timer=timer_factory();self.connection=connect_timer(self.timer,self.poll)
+        self.alive=True;self.started=False;self.busy=False;self.manual=False;self.phase='idle'
+        self.stop_event=threading.Event()
+        screen.onLayoutFinish.append(self.start);screen.onClose.append(self.stop)
+
+    def start(self):
+        if not self.started:
+            self.started=True;self.request()
+
+    def request(self,manual=False):
+        if not self.alive or self.busy or runtime.busy() or getattr(self.screen,'job',None) is not None or getattr(self.screen,'picker',None) is not None or getattr(self.screen,'panel',None) is not None:return False
+        self.busy=True;self.manual=manual;self.phase='check'
+        if manual:self.screen.show_update_notice(_('Kontrolujem aktualizáciu pluginu…'),enabled=False)
+        self._spawn(self._check)
+        return True
+
+    def _spawn(self,target):
+        self.thread_factory(target=target,daemon=True).start()
+        self.timer.start(250,False)
+
+    def _check(self):
+        try:
+            s=self.store_factory();feed=self.feed_factory();raw,sig=feed.manifest()
+            manifest=store.parse(raw,sig,s.verify_fn)
+            current=s.current()
+            base=(runtime.BASE/'version.txt').read_text().strip()
+            baseline=max(store.version_order(base),store.version_order(current[0].version) if current else (0,0,0,0))
+            if store.version_order(manifest.version)<=baseline:
+                self.results.put(('check',None,None));return
+            manifest,count,size=store.plan_download(raw,sig,runtime.BASE,s)
+            self.results.put(('check',(raw,sig,manifest,count,size),None))
+        except store.FeedUnavailable:self.results.put(('check',None,None))
+        except Exception as e:self.results.put(('check',None,str(e)))
+
+    def _accept(self,accepted,offer):
+        if not accepted or not self.alive:
+            self.busy=False;self.phase='idle';return
+        if getattr(self.screen,'job',None) is not None or getattr(self.screen,'picker',None) is not None or getattr(self.screen,'panel',None) is not None or not runtime.begin_install():
+            self.busy=False;self.phase='idle'
+            self.screen.show_update_notice(_('Aktualizácia pluginu je teraz zaneprázdnená.'))
+            return
+        self.phase='install';self.stop_event.clear()
+        self.screen.show_update_notice(_('Pripravujem aktualizáciu pluginu…'),enabled=False)
+        try:self._spawn(lambda:self._install(offer))
+        except Exception:
+            runtime.end_install();self.busy=False;self.phase='idle'
+            self.screen.show_update_notice(_('Aktualizácia pluginu zlyhala.'))
+
+    def _install(self,offer):
+        try:
+            raw,sig,manifest,count,size=offer
+            s=self.store_factory();feed=self.feed_factory()
+            result=s.stage(raw,sig,feed.blob,runtime.BASE,self.stop_event)
+            message=('install',result,None)
+        except Exception as e:message=('install',None,str(e))
+        finally:runtime.end_install()
+        self.results.put(message)
+
+    def poll(self):
+        if not self.alive:return
+        if getattr(self.screen.session,'current_dialog',self.screen) is not self.screen:return
+        if getattr(self.screen,'job',None) is not None or getattr(self.screen,'picker',None) is not None:return
+        if not self.manual and self.phase=='check' and getattr(self.screen,'panel',None) is not None:return
+        try:phase,result,error=self.results.get_nowait()
+        except queue.Empty:return
+        self.timer.stop()
+        if phase=='check':
+            if error or result is None:
+                self.phase='idle';self.busy=False
+                if self.manual:
+                    if error:self.screen.show_update_notice(_('Kontrola aktualizácie sa nepodarila.')+'\n'+error)
+                    else:
+                        # Keep signed full-package fallback for ABI/bootstrap
+                        # updates; never downgrade or bypass signature failure.
+                        legacy=getattr(self.screen,'_warder_package_update_fallback',None)
+                        if legacy is None:
+                            legacy=StartupUpdateCheck(self.screen)
+                            self.screen._warder_package_update_fallback=legacy
+                        legacy.request(manual=True)
+                return
+            raw,sig,manifest,count,size=result
+            text=(_('Aktualizácia PiconHub Warder Evolution')+'\n\n'+installed_version()+' → '+manifest.version+
+                  '\n'+_('Zmenené súbory')+': '+str(count)+'\n'+_('Stiahnuť')+': '+str(round(size/1024,1))+' kB\n\n'+
+                  _('Po aktualizácii sa znovu otvorí iba PiconHub.'))
+            if not self.manual:
+                # The owner elected automatic runtime updates. Existing busy
+                # and job/picker guards still prevent interruption of work.
+                self._accept(True,result);return
+            self.phase='offer'
+            self.screen.show_update_notice(text,callback=lambda yes:self._accept(yes,result),confirm=_('Aktualizovať'))
+        else:
+            self.phase='idle';self.busy=False
+            if error:self.screen.show_update_notice(_('Aktualizácia pluginu zlyhala.')+'\n'+error)
+            else:
+                # Normal native screen close invokes only PiconHub's callback.
+                # No TryQuitMainloop or Enigma2 process restart.
+                self.screen.close(runtime.REOPEN)
+
+    def stop(self):
+        self.alive=False;self.stop_event.set();self.timer.stop()
