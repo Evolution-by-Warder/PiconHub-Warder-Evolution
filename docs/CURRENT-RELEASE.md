@@ -1,11 +1,17 @@
-# PiconHub 0.1.65
+# PiconHub 0.1.88
 
-Horná lišta zobrazuje šesť naposledy pridaných alebo aktualizovaných piconov.
+**Aktuálna podpísaná verzia pluginu:** 0.1.88, prírastková aktualizácia (generácia 9).
+**Základný stabilný IPK:** 0.1.84, bez zmeny.
 
-[Oficiálne vydanie 0.1.65](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.65) · [Stiahnuť existujúci podpísaný IPK](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/download/v0.1.65/enigma2-plugin-extensions-piconhub_0.1.65_all.ipk).
+- [Vydanie 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84)
+- [Stiahnuť existujúci podpísaný IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/download/v0.1.84/enigma2-plugin-extensions-piconhub_0.1.84_all.ipk)
+- SHA-256: `84446c1061f9ad00678651a3977800b04bcebc1eebebdeff6476a37c1a974773`, 4 505 894 B. Podpis a manifest sú v tom istom vydaní.
+- [Aktuálny prírastkový manifest](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/blob/main/plugin/update/runtime/manifest.json)
 
-SHA-256: `95c58a053c689383c566bc743b6a72fc0cc62e54df018f6617f8db1a41f847a0`, 3 135 266 B. Podpis a manifest sú v tom istom vydaní.
+## Použitie
 
-## Historická poznámka: 0.1.46
+Horná lišta zobrazuje osem naposledy pridaných alebo aktualizovaných piconov. Rozhranie podporuje 20 jazykov. Pre podporované štýly sa dá vybrať aj farebný sklenený rám.
 
-Táto verzia rozšírila lokalizáciu rozhrania, nastavení, hodín a aktualizačných dialógov na 21 jazykov. Aktuálny balík a kontrolný súčet sú uvedené vyššie.
+Na aktualizáciu pluginu zvoľ žlté tlačidlo **Aktualizácia pluginu** a potvrď **Aktualizovať**. Podporovaná prírastková aktualizácia otvorí znovu iba PiconHub, bez nového IPK a reštartu GUI. Zelené tlačidlo slúži na stiahnutie a aktualizáciu piconov. Nastavenia aj vlastné picony zostávajú zachované.
+
+[Produktová stránka a návod](https://warder-evolution.eu/piconhub.html)
