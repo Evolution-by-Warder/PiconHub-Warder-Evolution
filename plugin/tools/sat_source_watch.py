@@ -129,6 +129,7 @@ def validate(config: dict, state: dict) -> None:
         if (sid in ids or not re.fullmatch(r"[a-z0-9-]+", sid)
                 or target.scheme != "https" or not target.hostname or target.username
                 or item.get("kind") != "editorial-content"
+                or (item.get("browser_only", False) is not False and (item.get("browser_only") is not True or sid != "ihad-picons-forum" or target.hostname != "i-have-a-dreambox.com"))
                 or item.get("cadence") not in {"each-cycle", "targeted"}
                 or (item["cadence"] == "targeted") != (item["role"] == "artwork-lookup")
                 or not item.get("incremental")):
@@ -593,6 +594,9 @@ def scan(config: dict, state: dict, fetch_head=branch_head, fetch_compare=compar
                     if not isinstance(answer, dict):
                         raise ValueError("Expected a supplemental content review object: " + sid)
                     row.update(current_sha=answer.get("current_sha"), status="CONTENT_INVENTORY_SUBMITTED")
+                elif source.get("browser_only"):
+                    row["status"] = "CONTENT_INVENTORY_PENDING"
+                    return row
                 elif rules.get("editorial_discovery"):
                     prior_index = (entry.get("last_discovery") or {}).get("current_sha")
                     signal = editorial_signal(source, access)
@@ -751,7 +755,11 @@ def content_target(source, cursor):
     url = cursor["url"]
     host = https_host(url)
     parsed = urllib.parse.urlsplit(url)
-    if parsed.fragment or parsed.query and not re.fullmatch(r"pageNo=[1-9][0-9]*", parsed.query):
+    if source.get("browser_only") and source["id"] == "ihad-picons-forum":
+        if (host != "i-have-a-dreambox.com" or parsed.path != "/forum/index.php" or parsed.fragment
+                or not re.fullmatch(r"(?:board/357-picons-skin|thread/[1-9][0-9]*[A-Za-z0-9_%.-]*)/(?:&pageNo=[1-9][0-9]*)?", parsed.query)):
+            raise ValueError("Untrusted IHAD forum content target")
+    elif parsed.fragment or parsed.query and not re.fullmatch(r"pageNo=[1-9][0-9]*", parsed.query):
         raise ValueError("Content cursor must not contain credentials or tracking parameters")
     if source["kind"] == "rss-forum":
         from linuxsat_source_watch import HOSTS
@@ -795,6 +803,8 @@ def content_record(config, state, source_id, *, progress=None, permit=None, cloc
                     "identity_review_separate": True}
         access.before(url, wait=False)
         return {"status": "READY", "url": url, "interval": access.state.get("interval", access.base)}
+    if src.get("browser_only") and progress.get("via") != "cloud-browser":
+        raise ValueError("IHAD content observations require the authorized Cloud Browser session")
     if src["kind"] == "rss-forum" and progress.get("via") != "cloud-browser":
         raise ValueError("LinuxSat content observations require the existing guest Cloud Browser")
     cursor = progress["cursor"]
