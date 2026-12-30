@@ -4,7 +4,7 @@ Správca piconov Enigma2 pre OpenATV a OpenPLi.
 
 ## Aktuálne stabilné vydanie
 
-[Základný podpísaný IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84). Najnovšia podpísaná verzia pluginu: **0.1.92** (prírastková aktualizácia).
+[Základný podpísaný IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84). Najnovšia podpísaná verzia pluginu: **0.1.93** (prírastková aktualizácia).
 
 ## Čo plugin dokáže
 
