@@ -1,6 +1,6 @@
-# PiconHub 0.1.91
+# PiconHub 0.1.92
 
-**Aktuálna podpísaná verzia pluginu:** 0.1.91, prírastková aktualizácia (generácia 12).
+**Aktuálna podpísaná verzia pluginu:** 0.1.92, prírastková aktualizácia (generácia 13).
 **Základný stabilný IPK:** 0.1.84, bez zmeny.
 
 - [Vydanie 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84)
@@ -14,7 +14,7 @@ Horná lišta zobrazuje osem naposledy pridaných alebo aktualizovaných piconov
 
 Na aktualizáciu pluginu zvoľ žlté tlačidlo **Aktualizácia pluginu** a potvrď **Aktualizovať**. Podporovaná prírastková aktualizácia otvorí znovu iba PiconHub, bez nového IPK a reštartu GUI. Zelené tlačidlo slúži na stiahnutie a aktualizáciu piconov. Nastavenia aj vlastné picony zostávajú zachované.
 
-Sedem DTT pozícií má nové vlajkové ikony vrátane Talianska; výbery a dátový katalóg zostávajú nezmenené.
+Názvy siedmich krajín DTT sa zobrazujú podľa zvoleného jazyka rozhrania. Sedem vlajkových ikon vrátane Talianska, výbery a dátový katalóg zostávajú nezmenené.
 
 DAB: vyberajú sa nainštalované pozície. Prenesie sa jeden úplný archív ZIP zvoleného klasického štýlu (Transparent, Black, White alebo Mirror; 220 × 132), z ktorého sa nainštalujú vybrané pozície. Samostatný IPK netreba.
 
