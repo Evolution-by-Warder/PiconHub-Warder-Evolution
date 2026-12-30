@@ -1,6 +1,6 @@
 # PiconHub — ostrá prevádzka
 
-Aktuálna podpísaná prírastková verzia pluginu: **0.1.90** (generácia 11). Základný stabilný podpísaný IPK: **0.1.84**. Pozri [prehľad vydania a kontrolný súčet](../docs/CURRENT-RELEASE.md).
+Aktuálna podpísaná prírastková verzia pluginu: **0.1.91** (generácia 12). Základný stabilný podpísaný IPK: **0.1.84**. Pozri [prehľad vydania a kontrolný súčet](../docs/CURRENT-RELEASE.md).
 
 - Pri novej inštalácii použi existujúci [IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84).
 - Pri podporovanej inštalácii použi PiconHub → žlté tlačidlo **Aktualizácia pluginu** → **Aktualizovať**. Prírastková aktualizácia nevyžaduje nový IPK ani reštart GUI; otvorí sa znovu len PiconHub.
