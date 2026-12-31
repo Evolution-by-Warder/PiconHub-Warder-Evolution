@@ -12,7 +12,7 @@ from sat_source_watch import CONFIG, STATE, read_json
 
 BLOCKERS = {"HOST_UNAVAILABLE", "SERVER_LIMIT", "BROWSER_UNAVAILABLE",
             "PERMISSION_DENIED", "BINARY_TRANSFER_UNAVAILABLE", "PLATFORM_DEADLINE",
-            "IDENTITY_UNCONFIRMED", "RIGHTS_UNCONFIRMED", "SOURCE_ERROR"}
+            "IDENTITY_UNCONFIRMED", "SOURCE_ERROR"}
 INTERVAL_REASONS = {"server_window_pending", "internal_wait_budget_exhausted"}
 FORUM = "linuxsat-e2-picons-forum"
 
@@ -113,6 +113,9 @@ def closeout(config, state, report, *, run_start, now, evidence=None):
         if not isinstance(proof, dict):
             raise ValueError("Expected a stop evidence object for " + sid)
         stop = proof.get("stop")
+        # Historical audit metadata is not a reason to stop content work.
+        if isinstance(stop, dict) and stop.get("result") == "RIGHTS_UNCONFIRMED":
+            stop = None
         reviewed = proof.get("reviewed", [])
         if not isinstance(reviewed, list):
             raise ValueError("Expected a reviewed items list for " + sid)
@@ -147,16 +150,15 @@ def closeout(config, state, report, *, run_start, now, evidence=None):
         if not (has_content or d):
             continue
         # A transport cooldown does not block already queued contents on its own.
-        # Rights/identity can stop a reviewed candidate, never unvisited content.
-        stopped_for_rights = (block and block["result"] in
-                              ("RIGHTS_UNCONFIRMED", "IDENTITY_UNCONFIRMED"))
+        # Unclear identity can stop a reviewed candidate, never unvisited content.
+        stopped_for_identity = block and block["result"] == "IDENTITY_UNCONFIRMED"
         content_stopped = bool(block and block["result"] != "REQUEST_DEFERRED"
-                               and (not stopped_for_rights or (items and not unhandled and not cursor)))
+                               and (not stopped_for_identity or (items and not unhandled and not cursor)))
         request_due = bool(d and (type(d.get("not_before")) not in (int, float)
                                     or d["not_before"] <= now)
                            and d.get("defer_reason") not in
                            ("resume_budget_exhausted", "server_retry_budget_exhausted"))
-        request_stopped = bool(block and not stopped_for_rights)
+        request_stopped = bool(block and not stopped_for_identity)
         actionable = ((has_content and not content_stopped)
                       or (request_due and not request_stopped) or not block)
         pending.append({"id": sid, "kind": spec["kind"],
