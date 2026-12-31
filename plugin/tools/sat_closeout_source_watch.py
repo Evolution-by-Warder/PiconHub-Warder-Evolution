@@ -94,11 +94,10 @@ def closeout(config, state, report, *, run_start, now, evidence=None):
         prior_audit = persisted.get("initial_audit", {})
         cursor = persisted.get("content_resume_cursor")
         unfinished_forum = sid == FORUM and prior_audit.get("status") != "COMPLETE"
-        if unfinished_forum or (sid == FORUM and cursor):
-            # Current persisted cursor, not the earlier report copy.
-            cursor = cursor or {"status": "EXACT_CURSOR_REQUIRED"}
-        else:
-            cursor = None
+        # Every registered source keeps its own exact content continuation.
+        # Only LinuxSat's unfinished initial audit requires a missing-cursor marker.
+        if unfinished_forum and not cursor:
+            cursor = {"status": "EXACT_CURSOR_REQUIRED"}
         row_coverage = current.get("coverage_status")
         d = deferred.get(sid)
         # A failed wire request with nothing already queued is just a deferral.
