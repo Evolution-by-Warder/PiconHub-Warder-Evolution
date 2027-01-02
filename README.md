@@ -4,7 +4,7 @@ Správca piconov Enigma2 pre OpenATV a OpenPLi.
 
 ## Aktuálne stabilné vydanie
 
-[Základný podpísaný IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84). Najnovšia podpísaná verzia pluginu: **0.1.93** (prírastková aktualizácia).
+[Aktuálna overená verzia a základný podpísaný IPK](https://warder-evolution.eu/piconhub.html#download). Aktívne runtime vydanie zaznamenáva [podpísaný manifest](plugin/update/runtime/manifest.json).
 
 ## Čo plugin dokáže
 
@@ -59,6 +59,6 @@ DAB: vyberajú sa nainštalované pozície. Prenesie sa jeden úplný archív ZI
 
 ## Inštalácia
 
-Nová inštalácia: [podpísaný základný IPK 0.1.84](https://github.com/Evolution-by-Warder/PiconHub-Warder-Evolution/releases/tag/v0.1.84). Po jeho natívnej inštalácii reštartujte GUI, ak to inštalátor vyžaduje.
+Nová inštalácia: [aktuálny podpísaný základný IPK](https://warder-evolution.eu/piconhub.html#download). Po jeho natívnej inštalácii reštartujte GUI, ak to inštalátor vyžaduje, a potom spustite bežnú aktualizáciu pluginu podľa nasledujúceho postupu.
 
 Už nainštalovaný PiconHub: **žlté tlačidlo → Aktualizácia pluginu → Aktualizovať**. Pri podporovanej prírastkovej aktualizácii sa otvorí znovu iba PiconHub, bez reštartu GUI a bez nového IPK. **Zelené tlačidlo** slúži na stiahnutie a aktualizáciu piconov, nie pluginu. Nastavenia, profily a vlastné picony zostávajú zachované.
